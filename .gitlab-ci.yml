@@ -33,6 +33,7 @@ backend:lint:
     SECRET_KEY: ci-only-secret-key-not-for-production
     REDIS_URL: redis://redis:6379/0
   before_script:
+    - apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core
     - cd backend && pip install -r requirements-dev.txt
 
 backend:test:

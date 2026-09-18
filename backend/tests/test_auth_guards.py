@@ -1,4 +1,5 @@
 """CSRF, rate limiting, роли и межтенантная изоляция на уровне HTTP."""
+import re
 
 import pytest
 from fastapi.routing import APIRoute
@@ -275,3 +276,22 @@ async def test_staff_of_hotel_a_never_sees_hotel_b(
     async with api_client() as client:   # свои креды со slug чужого отеля
         response = await login(client, "bravo", admin_a.email, admin_a.password)
         assert response.status_code == 401
+
+
+async def test_reception_is_forbidden_on_every_admin_route(
+    tenants: Tenants, make_staff: MakeStaff
+) -> None:
+    """Любая ручка под /admin — и уже написанная, и будущая — закрыта для reception."""
+    reception = await make_staff(tenants.a, role=StaffRole.RECEPTION)
+    admin_routes = [r for r in _api_routes() if r.path.startswith("/api/v1/admin")]
+    assert len(admin_routes) >= 10
+    async with api_client() as client:
+        await login_as(client, reception)
+        for route in admin_routes:
+            path = route.path.replace("{code}", "taxi")
+            path = re.sub(r"\{[a-z_]+\}", "00000000-0000-0000-0000-000000000000", path)
+            for method in route.methods:
+                body = None if method == "GET" else {}
+                response = await client.request(method, path, json=body, headers=csrf(client))
+                assert response.status_code == 403, (method, path, response.text)
+                assert response.json()["error"]["code"] == "forbidden"

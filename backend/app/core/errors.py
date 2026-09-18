@@ -10,6 +10,7 @@ import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import settings
@@ -146,8 +147,25 @@ async def _unhandled_error(request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(error_body("internal_error", "Internal server error"), status_code=500)
 
 
+# unique_violation, foreign_key_violation: гонка двух запросов (оба прошли проверку
+# «такого номера ещё нет») или ссылка на уже удалённое — это конфликт, а не 500.
+_CONFLICT_SQLSTATES = {"23505", "23503"}
+
+
+async def _integrity_error(request: Request, exc: IntegrityError) -> JSONResponse:
+    orig = exc.orig
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig.__cause__, "sqlstate", None)
+    if sqlstate in _CONFLICT_SQLSTATES:
+        log.info("integrity_conflict", path=request.url.path, sqlstate=sqlstate)
+        return JSONResponse(
+            error_body("conflict", "Conflicting concurrent change, retry"), status_code=409
+        )
+    return await _unhandled_error(request, exc)
+
+
 def install_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AppError, _app_error)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
+    app.add_exception_handler(IntegrityError, _integrity_error)
     app.add_exception_handler(Exception, _unhandled_error)

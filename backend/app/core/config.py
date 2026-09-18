@@ -74,6 +74,11 @@ class Settings(BaseSettings):
     login_admin_max_failed_attempts: int = 5       # hotel_admin: N неудач подряд → блок
     login_lock_seconds: int = 15 * 60
 
+    # ── Печать QR-табличек ──────────────────────────────────────
+    # TTF с кириллицей и узбекской латиницей (fonts-dejavu-core в образе).
+    pdf_font_regular: str = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    pdf_font_bold: str = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
     @property
     def cookie_secure(self) -> bool:
         return self.environment != "local"

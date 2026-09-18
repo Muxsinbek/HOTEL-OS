@@ -397,3 +397,33 @@ async def clear_rate_limits() -> None:
     keys = [key async for key in app_redis.scan_iter(match="rl:*")]
     if keys:
         await app_redis.delete(*keys)
+
+
+# ── Админка отеля (Phase 4) ─────────────────────────────────────
+
+MakeHotel = Callable[[], Awaitable[TenantData]]
+
+
+@pytest.fixture
+def make_hotel(migrator_engine: AsyncEngine, catalog: dict[str, UUID]) -> MakeHotel:
+    """Отдельный отель на тест — там, где важно точное состояние («последний админ»,
+    «напечатать все номера без QR»). Внутри: номера 101 (активный QR, живая гостевая
+    сессия, заявка) и 102 (QR отозван)."""
+
+    async def _make() -> TenantData:
+        suffix = uuid4().hex[:8]
+        chat_id = -(10**12) - int(suffix, 16)
+        return await _create_tenant(
+            migrator_engine, catalog, f"h-{suffix}", chat_id, is_active=True
+        )
+
+    return _make
+
+
+@asynccontextmanager
+async def logged_in(
+    account: StaffAccount, ip: str = "10.0.0.1"
+) -> AsyncIterator[httpx.AsyncClient]:
+    async with api_client(ip) as client:
+        await login_as(client, account)
+        yield client

@@ -24,4 +24,8 @@ asyncio_mode = "auto"
 # Один event loop на всю сессию: глобальный async engine держит пул соединений,
 # а соединения asyncpg привязаны к loop'у, в котором созданы.
 asyncio_default_fixture_loop_scope = "session"
-filterwarnings = ["error::sqlalchemy.exc.SAWarning"]
+filterwarnings = [
+    "error::sqlalchemy.exc.SAWarning",
+    # reportlab 4.2 трогает ast.NameConstant при импорте — не наш код
+    "ignore:ast.NameConstant is deprecated:DeprecationWarning:reportlab.lib.rl_safe_eval",
+]

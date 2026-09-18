@@ -5,7 +5,7 @@ Digital Concierge для гостиниц. Гость сканирует QR в �
 Telegram-группу → гость видит статус.
 
 **Состояние:** Phase 1 (скелет) · Phase 2 (БД: схема, миграции, RLS, seed) · Phase 3 (аутентификация
-и авторизация персонала).
+и авторизация персонала) · Phase 4 (номера, QR-таблички, услуги, управление персоналом).
 
 ## Запуск
 
@@ -17,7 +17,8 @@ make init        # .env → build → up → роли БД → миграции 
 Показываются они **один раз**: в БД хранится только `sha256(token)`. Чтобы получить новые — `make seed-reset`.
 
 Вход персонала: http://localhost:3000/demo/login — `admin@demo.hotelos.uz` или `reception@demo.hotelos.uz`,
-пароль из `SEED_STAFF_PASSWORD` (в `.env.example` — `demo-password-2026`).
+пароль из `SEED_STAFF_PASSWORD` (в `.env.example` — `demo-password-2026`). Под `hotel_admin` в
+навигации появляются «Номера и QR», «Услуги», «Сотрудники».
 
 <details>
 <summary>Без make (Windows / PowerShell)</summary>
@@ -236,7 +237,7 @@ async def list_requests(session: Annotated[AsyncSession, Depends(get_session)]):
   дорога, а обойти её параллельными запросами не дают rate limit'ы.
 - **Блокировка аккаунта — только при распределённой атаке:** ≥ 20 неудач за час с ≥ 3 разных
   IP → `401 account_locked` на 15 минут (`locked_until`). Во время блокировки пароль не
-  проверяется вовсе. Снимается сама или `hotel_admin`'ом (разблокировка — Phase 4).
+  проверяется вовсе. Снимается сама или `hotel_admin`'ом (`POST /admin/staff/{id}/unlock`).
 - **`hotel_admin` строже:** 5 неудач подряд → блокировка на 15 минут (счётчик `failed_attempts`
   в БД; успешный вход его обнуляет). Его аккаунт не нужен круглосуточно.
 - Задержки и распределённая блокировка считаются по паре (slug, email), **независимо от того,
@@ -315,6 +316,69 @@ curl -b jar localhost:8000/api/v1/auth/me                      # 401 not_authent
 | `LOGIN_ATTACK_WINDOW_SECONDS` / `_MIN_FAILURES` / `_MIN_IPS` | 3600 / 20 / 3 — распределённая атака |
 | `LOGIN_ADMIN_MAX_FAILED_ATTEMPTS` / `LOGIN_LOCK_SECONDS` | 5 / 900 |
 
+## Админка отеля
+
+Всё под `/api/v1/admin/**`: только `hotel_admin`, guard и CSRF от роутера (см. выше). Каждое
+изменение пишется в `audit_log`. Объект чужого отеля для RLS не существует, поэтому ответ — 404.
+Миграция не понадобилась: хватило таблиц и грантов Phase 2–3.
+
+### Номера и QR
+
+| | |
+|---|---|
+| `GET /admin/rooms` | номера + дата выпуска активного QR (`qr_issued_at`, `null` — QR нет) |
+| `POST /admin/rooms` | один номер `{number, floor?}` |
+| `POST /admin/rooms/bulk` | `{numbers: "101-120, 201–220, A01-A12, 301", floor?}` → `{created, skipped}` |
+| `PATCH /admin/rooms/{id}` | номер, этаж, `is_active` (выключение гасит QR и живые гостевые сессии) |
+| `DELETE /admin/rooms/{id}` | только без истории (сессий гостей и заявок), иначе 409 — выключайте |
+| `POST /admin/rooms/{id}/token` | выпустить/перевыпустить QR → `{token, url}` (один раз) |
+| `DELETE /admin/rooms/{id}/token` | отозвать QR + сессии гостей, выданные по нему |
+| `POST /admin/rooms/qr-plates` | `{room_ids?, rotate?}` → PDF: A4, 4 таблички A6 на лист |
+
+- **Печать = выпуск.** В БД только `sha256(token)`, поэтому напечатать можно лишь только что
+  выпущенный QR. `rotate: false` (по умолчанию) печатает номера без активного QR. `rotate: true`
+  перевыпускает QR выбранных номеров, и старые таблички перестают работать. В UI для этого
+  отдельная кнопка с подтверждением.
+- Табличка: отель, номер, QR (уровень коррекции M), инструкция на en/ru/uz, ссылка текстом на
+  случай нечитаемого QR. Шрифт DejaVu (`fonts-dejavu-core` в образе) нужен для кириллицы и
+  узбекской латиницы. Рендер идёт в пуле потоков.
+- **Диапазоны:**
+  - через запятую, `;` или перевод строки; дефис или тире;
+  - префикс справа можно не повторять (`A1-12`);
+  - ведущие нули сохраняются (`A01-A12`);
+  - до 500 номеров за раз.
+  Номер с дефисом между цифрами (`10-2`) читается как диапазон — такие заводятся по одному.
+  Этаж выводится из номера (`305 → 3`, `1204 → 12`), если не задан явно.
+
+### Услуги
+
+`GET /admin/services` — весь справочник с `is_enabled`/`sort_order` отеля (нет строки в
+`hotel_services` — услуга выключена). `PUT /admin/services/{code}` `{is_enabled, sort_order?}` —
+upsert в `hotel_services`.
+
+### Сотрудники
+
+| | |
+|---|---|
+| `GET /admin/staff` | список (+ `failed_attempts`, `locked_until`) |
+| `POST /admin/staff` | `{email, full_name, role, locale?, password?}`; без пароля — сгенерированный 16-символьный, в ответе **один раз** |
+| `PATCH /admin/staff/{id}` | имя, роль, язык; роль действует со следующего запроса (читается из БД) |
+| `POST /admin/staff/{id}/deactivate` · `/activate` | выключение завершает все сессии сотрудника |
+| `POST /admin/staff/{id}/unlock` | снять блокировку входа: в БД **и** состояние защиты от перебора в Redis |
+| `POST /admin/staff/{id}/reset-password` | новый пароль (или сгенерированный), все сессии завершаются, блокировка снимается |
+
+- В отеле всегда остаётся хотя бы один активный `hotel_admin`. Понизить или выключить последнего
+  нельзя (409): платформенных ролей пока нет, восстановить доступ было бы некому.
+- Себя нельзя выключить и сбросить себе пароль через админку (для этого `/auth/password/change`).
+- Разблокировка чистит и окно распределённой атаки. Иначе первая же опечатка после
+  разблокировки тут же заблокировала бы аккаунт снова.
+- Почты нет, поэтому временный пароль админ передаёт лично. Принудительной смены пароля при
+  первом входе пока нет (см. «Дальше»).
+
+| Переменная | По умолчанию |
+|---|---|
+| `PDF_FONT_REGULAR` / `PDF_FONT_BOLD` | `/usr/share/fonts/truetype/dejavu/DejaVuSans{,-Bold}.ttf` |
+
 ## Тесты
 
 `make test`: БД `hotelos_test` в том же кластере пересоздаётся на каждый прогон
@@ -341,6 +405,14 @@ curl -b jar localhost:8000/api/v1/auth/me                      # 401 not_authent
   - роли: роль из БД, reception → 403 на `/admin`;
   - все GET-ручки персонала отеля A не содержат ни одного идентификатора отеля B;
   - сырого sid нет ни в Redis, ни в логах.
+- **Админка** (`test_admin_*.py`):
+  - разбор диапазонов, bulk-создание;
+  - ротация и отзыв QR (старый токен перестаёт резолвиться, сессии гаснут);
+  - PDF: число табличек и страниц, каждая ссылка из PDF резолвится в свой номер;
+  - последний админ, разблокировка (включая окно распределённой атаки), сброс пароля;
+  - услуги по отелям;
+  - 404 на объекты чужого отеля;
+  - reception получает 403 на **каждой** ручке `/admin/**`, включая будущие.
 - **Резолверы**, **миграции** (модели = схема, имена CHECK-ограничений, `downgrade base` начисто),
   **seed**, **health**.
 
@@ -363,26 +435,25 @@ backend/
     modules/
       auth/      router, service (вход, смена пароля), sessions (Redis), dependencies
                  (get_current_staff, csrf_protect, require_roles, STAFF_GUARD), cookies, schemas
-      staff/     модель + /admin/staff        rooms/   модель + /staff/rooms
-      audit/     модель + record()            hotels, guests, catalog, requests, telegram
+      rooms/     модель, service (диапазоны, выпуск/отзыв QR), plates (PDF), router
+                 (/staff/rooms, /admin/rooms)
+      staff/     модель, service (последний админ, временные пароли), schemas, /admin/staff
+      catalog/   модели, справочник 5 услуг, /admin/services
+      audit/     модель + record() / record_staff_action()
+      hotels, guests, requests, telegram — модели
     cli/         db_bootstrap, seed
     api/v1/      health, router (сборка /auth, /staff, /admin)
   migrations/    0001 схема · 0002 RLS, гранты, резолверы · 0003 блокировка входа, audit ip_hash
   tests/
 frontend/
-  app/[slug]/login   форма входа          app/[slug]/app   защищённая страница
+  app/[slug]/login   форма входа
+  app/[slug]/app     layout (сессия + навигация), главная, rooms/, services/, staff/ (hotel_admin)
   lib/api.ts         браузер: fetch + credentials + X-CSRF-Token
-  lib/api-server.ts  Server Components: проброс cookie в API
+  lib/api-server.ts  Server Components: проброс cookie в API, requireStaff(slug, {admin})
 ```
 
 ## Дальше
 
-- **Phase 4 — номера и QR:**
-  - CRUD номеров с пакетным созданием («101–120»);
-  - выпуск, ротация и отзыв QR-токенов;
-  - PDF с табличками на печать;
-  - включение услуг отеля;
-  - CRUD сотрудников и разблокировка входа.
 - **Phase 5 — вертикальный срез:**
   - гостевая сессия по QR и создание заявки;
   - API смены статусов со state machine;
@@ -390,3 +461,5 @@ frontend/
 
   После неё сценарий работает end-to-end через API.
 - **Phase 6 — дашборд ресепшена + SSE + Telegram-бот.**
+
+Отложено, но стоит сделать до пилота: принудительная смена временного пароля при первом входе.
