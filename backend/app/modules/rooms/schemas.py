@@ -78,3 +78,11 @@ class QrPlatesRequest(BaseModel):
     room_ids: Annotated[list[UUID], Field(min_length=1, max_length=MAX_BULK_ROOMS)] | None = None
     # False — только номера без активного QR; True — перевыпустить (старые QR перестанут работать).
     rotate: bool = False
+
+
+class PrintJobOut(BaseModel):
+    id: UUID
+    created_at: datetime
+    expires_at: datetime           # после этого повторная загрузка невозможна
+    plates: int
+    created_by: UUID

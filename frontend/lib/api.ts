@@ -123,6 +123,14 @@ export type AdminRoom = {
   qr_issued_at: string | null;
 };
 
+export type PrintJob = {
+  id: string;
+  created_at: string;
+  expires_at: string;
+  plates: number;
+  created_by: string;
+};
+
 export type StaffMember = {
   id: string;
   email: string;
@@ -162,6 +170,9 @@ export const roomsApi = {
       method: "POST",
       ...json({ room_ids: roomIds, rotate }),
     }),
+  /** Задания печати за 24 ч: тот же PDF без перевыпуска QR. */
+  printJobs: () => apiFetch<PrintJob[]>(`${ADMIN}/rooms/qr-plates`),
+  redownload: (jobId: string) => apiDownload(`${ADMIN}/rooms/qr-plates/${jobId}/pdf`),
 };
 
 export const staffApi = {

@@ -2,7 +2,7 @@
 
 import { type FormEvent, useState } from "react";
 
-import { type AdminRoom, roomsApi, saveBlob } from "@/lib/api";
+import { type AdminRoom, type PrintJob, roomsApi, saveBlob } from "@/lib/api";
 
 import ErrorNote, { describeError } from "../ErrorNote";
 
@@ -15,8 +15,24 @@ function formatDate(value: string | null): string {
   return value ? new Date(value).toLocaleDateString("ru-RU") : "—";
 }
 
-export default function RoomsAdmin({ initialRooms }: { initialRooms: AdminRoom[] }) {
+function formatTime(value: string): string {
+  return new Date(value).toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export default function RoomsAdmin({
+  initialRooms,
+  initialJobs,
+}: {
+  initialRooms: AdminRoom[];
+  initialJobs: PrintJob[];
+}) {
   const [rooms, setRooms] = useState(initialRooms);
+  const [jobs, setJobs] = useState(initialJobs);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [numbers, setNumbers] = useState("");
   const [floor, setFloor] = useState("");
@@ -31,7 +47,9 @@ export default function RoomsAdmin({ initialRooms }: { initialRooms: AdminRoom[]
     try {
       const message = await action();
       if (message) setNotice(message);
-      setRooms(await roomsApi.list());
+      const [freshRooms, freshJobs] = await Promise.all([roomsApi.list(), roomsApi.printJobs()]);
+      setRooms(freshRooms);
+      setJobs(freshJobs);
     } catch (err) {
       setError(describeError(err));
     } finally {
@@ -69,6 +87,16 @@ export default function RoomsAdmin({ initialRooms }: { initialRooms: AdminRoom[]
         (result.skipped.length ? `, уже были: ${result.skipped.join(", ")}` : "")
       );
     });
+  }
+
+  async function redownload(job: PrintJob) {
+    const { blob, filename, headers } = await roomsApi.redownload(job.id);
+    saveBlob(blob, filename);
+    const excluded = Number(headers.get("X-Excluded-Count") ?? 0);
+    return (
+      `Повторно скачано табличек: ${headers.get("X-Plates-Count")}` +
+      (excluded ? `; ${excluded} пропущено — их QR с тех пор перевыпущены или отозваны` : "")
+    );
   }
 
   const withoutQr = rooms.filter((r) => r.is_active && !r.qr_issued_at).length;
@@ -130,6 +158,34 @@ export default function RoomsAdmin({ initialRooms }: { initialRooms: AdminRoom[]
 
       <ErrorNote message={error} />
       {notice && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{notice}</p>}
+
+      {jobs.length > 0 && (
+        <section className="rounded-xl border border-neutral-200 bg-white p-4 text-sm">
+          <h2 className="font-medium">Задания печати за 24 часа</h2>
+          <p className="mt-1 text-neutral-500">
+            Принтер зажевал лист или файл закрыли — скачайте тот же PDF ещё раз, без перевыпуска
+            QR. Ссылка действует 24 часа с момента печати.
+          </p>
+          <ul className="mt-3 divide-y divide-neutral-100">
+            {jobs.map((job) => (
+              <li key={job.id} className="flex items-center justify-between gap-3 py-2">
+                <span>
+                  {formatTime(job.created_at)} · табличек: {job.plates}
+                  <span className="text-neutral-500"> · до {formatTime(job.expires_at)}</span>
+                </span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={button}
+                  onClick={() => run(() => redownload(job))}
+                >
+                  Скачать ещё раз
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <table className="w-full text-left text-sm">
         <thead className="border-b border-neutral-200 text-neutral-500">

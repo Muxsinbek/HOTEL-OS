@@ -3,23 +3,28 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
+import structlog
 from fastapi import APIRouter, Depends, Request, Response, status
+from redis.exceptions import RedisError
 from sqlalchemy import and_, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict, NotFound
+from app.core.ids import uuid7
+from app.core.security import hash_opaque_token
 from app.db.session import get_session
 from app.modules.audit.service import AuditAction, record_staff_action
 from app.modules.auth.dependencies import CurrentStaff, get_current_staff
 from app.modules.guests.models import GuestSession
 from app.modules.hotels.models import Hotel
 from app.modules.requests.models import Request as GuestRequest
-from app.modules.rooms import service
+from app.modules.rooms import print_jobs, service
 from app.modules.rooms.models import Room, RoomToken
 from app.modules.rooms.plates import Plate, render_plates
 from app.modules.rooms.schemas import (
     AdminRoomOut,
     IssuedToken,
+    PrintJobOut,
     QrPlatesRequest,
     RoomCreate,
     RoomOut,
@@ -27,6 +32,8 @@ from app.modules.rooms.schemas import (
     RoomsBulkResult,
     RoomUpdate,
 )
+
+log = structlog.get_logger(__name__)
 
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 Staff = Annotated[CurrentStaff, Depends(get_current_staff)]
@@ -231,7 +238,8 @@ async def print_qr_plates(
 
     Напечатать можно только что выпущенный QR: в БД хранится sha256.
     rotate=False печатает номера без активного QR; rotate=True перевыпускает QR
-    выбранных номеров — старые таблички перестанут работать.
+    выбранных номеров — старые таблички перестанут работать. Тот же PDF можно скачать
+    ещё раз в течение 24 ч: GET /qr-plates/{X-Print-Job-Id}/pdf.
     """
     query = select(Room).where(Room.is_active.is_(True)).order_by(*ROOM_ORDER)
     if payload.room_ids is not None:
@@ -256,25 +264,114 @@ async def print_qr_plates(
             details={"skipped": len(rooms)},
         )
 
-    plates: list[Plate] = []
+    job_id = uuid7()
+    printed: list[print_jobs.PrintedPlate] = []
     for room in targets:
         plain, _ = await service.issue_token(session, room)
-        plates.append(Plate(room.number, service.qr_url(plain)))
+        printed.append(print_jobs.PrintedPlate(room.id, room.number, plain))
         _audit(
             session, request, staff, AuditAction.ROOM_TOKEN_ISSUED, room,
-            rotated=room.id in with_qr, via="qr_plates",
+            rotated=room.id in with_qr, via="qr_plates", print_job=str(job_id),
         )
 
     hotel = await session.get(Hotel, staff.hotel_id)
     assert hotel is not None
-    pdf = await asyncio.to_thread(render_plates, hotel.name, plates)
-    filename = f"qr-{hotel.slug}-{datetime.now(UTC):%Y%m%d-%H%M}.pdf"
+    pdf = await asyncio.to_thread(render_plates, hotel.name, _plates(printed))
+    # Сначала токены в БД, потом наружу — и PDF, и задание для повторной загрузки.
+    await session.commit()
+
+    job = print_jobs.new_job(
+        job_id=job_id, hotel_id=staff.hotel_id, created_by=staff.staff_user_id, plates=printed
+    )
+    headers = {
+        "Content-Disposition": f'attachment; filename="{_filename(hotel.slug)}"',
+        "X-Plates-Count": str(len(printed)),
+        "X-Skipped-Count": str(len(rooms) - len(targets)),
+    }
+    try:
+        await print_jobs.save(job)
+        headers["X-Print-Job-Id"] = str(job.id)
+        headers["X-Print-Job-Expires-At"] = job.expires_at.isoformat()
+    except RedisError:
+        # PDF важнее окна перепечатки: отдаём его и без задания.
+        log.warning("qr_plates.print_job_not_saved", print_job=str(job.id), exc_info=True)
+    return Response(content=pdf, media_type="application/pdf", headers=headers)
+
+
+def _plates(printed: list[print_jobs.PrintedPlate] | tuple[print_jobs.PrintedPlate, ...]):
+    return [Plate(p.room_number, service.qr_url(p.token)) for p in printed]
+
+
+def _filename(slug: str) -> str:
+    return f"qr-{slug}-{datetime.now(UTC):%Y%m%d-%H%M}.pdf"
+
+
+@admin_router.get("/qr-plates", response_model=list[PrintJobOut])
+async def list_print_jobs(staff: Staff) -> list[PrintJobOut]:
+    """Задания печати отеля за последние 24 часа (без токенов)."""
+    return [
+        PrintJobOut(
+            id=job.id, created_at=job.created_at, expires_at=job.expires_at,
+            plates=len(job.plates), created_by=job.created_by,
+        )
+        for job in await print_jobs.list_jobs(staff.hotel_id)
+    ]
+
+
+@admin_router.get(
+    "/qr-plates/{job_id}/pdf",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}, "description": "PDF задания печати"}},
+)
+async def redownload_qr_plates(
+    job_id: UUID, request: Request, staff: Staff, session: DbSession
+) -> Response:
+    """Тот же PDF ещё раз, без ротации — в течение 24 ч после печати.
+
+    Номера, чей QR с тех пор перевыпущен или отозван (или номер выключен), выпадают:
+    мёртвую табличку печатать незачем.
+    """
+    job = await print_jobs.load(job_id, hotel_id=staff.hotel_id)
+    if job is None:
+        raise NotFound("Print job not found or expired (re-download window is 24 hours)")
+
+    hashes = [hash_opaque_token(p.token) for p in job.plates]
+    alive = set(
+        (
+            await session.execute(
+                select(RoomToken.token_hash)
+                .join(Room, and_(Room.hotel_id == RoomToken.hotel_id, Room.id == RoomToken.room_id))
+                .where(
+                    RoomToken.token_hash.in_(hashes),
+                    RoomToken.revoked_at.is_(None),
+                    Room.is_active.is_(True),
+                )
+            )
+        ).scalars()
+    )
+    plates = [p for p, h in zip(job.plates, hashes, strict=True) if h in alive]
+    excluded = len(job.plates) - len(plates)
+    if not plates:
+        raise Conflict(
+            "All QR codes of this print job were reissued or revoked",
+            details={"excluded": excluded},
+        )
+
+    hotel = await session.get(Hotel, staff.hotel_id)
+    assert hotel is not None
+    pdf = await asyncio.to_thread(render_plates, hotel.name, _plates(plates))
+    record_staff_action(
+        session, request, hotel_id=staff.hotel_id, staff_user_id=staff.staff_user_id,
+        action=AuditAction.QR_PLATES_REDOWNLOADED, entity_type="print_job", entity_id=job.id,
+        data={"plates": len(plates), "excluded": excluded},
+    )
     return Response(
         content=pdf,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Disposition": f'attachment; filename="{_filename(hotel.slug)}"',
             "X-Plates-Count": str(len(plates)),
-            "X-Skipped-Count": str(len(rooms) - len(targets)),
+            "X-Excluded-Count": str(excluded),
+            "X-Print-Job-Expires-At": job.expires_at.isoformat(),
         },
     )

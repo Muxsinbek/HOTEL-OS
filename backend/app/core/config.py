@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     # TTF с кириллицей и узбекской латиницей (fonts-dejavu-core в образе).
     pdf_font_regular: str = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     pdf_font_bold: str = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+    # Окно повторной загрузки PDF: сырые токены задания печати живут в Redis столько.
+    qr_print_job_ttl_seconds: int = 24 * 3600
 
     @property
     def cookie_secure(self) -> bool:

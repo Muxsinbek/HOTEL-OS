@@ -9,8 +9,10 @@ from pypdf import PdfReader
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.security import hash_opaque_token
+from app.db.redis import redis
 from app.db.resolvers import resolve_guest_session, resolve_room_token
 from app.db.session import SessionFactory
+from app.modules.rooms import print_jobs
 from app.modules.rooms.service import InvalidRoomNumbers, derive_floor, parse_room_numbers
 from app.modules.staff.models import StaffRole
 from tests.conftest import MakeHotel, MakeStaff, Tenants, csrf, db_execute, logged_in
@@ -250,3 +252,81 @@ async def test_qr_plates_rejects_foreign_or_inactive_rooms(
             )
             assert response.status_code == 404
     assert await _room_of(tenants.b.active_token) == tenants.b.room_ids[0]
+
+
+# ── Окно повторной печати (24 ч) ────────────────────────────────
+
+
+async def test_print_job_can_be_redownloaded_without_rotation(
+    make_hotel: MakeHotel, make_staff: MakeStaff, migrator_engine: AsyncEngine
+) -> None:
+    """Принтер зажевал листы: тот же PDF скачивается ещё раз, QR не перевыпускаются."""
+    hotel = await make_hotel()
+    admin = await make_staff(hotel, role=StaffRole.HOTEL_ADMIN)
+    async with logged_in(admin) as client:
+        await client.post(f"{ROOMS}/bulk", json={"numbers": "201-202"}, headers=csrf(client))
+        printed = await client.post(f"{ROOMS}/qr-plates", json={}, headers=csrf(client))
+        job_id = printed.headers["x-print-job-id"]
+        assert printed.headers["x-print-job-expires-at"]
+        _, original = _pdf_tokens(printed.content)
+        assert len(original) == 3                              # 102, 201, 202
+
+        jobs = (await client.get(f"{ROOMS}/qr-plates")).json()
+        assert [(j["id"], j["plates"]) for j in jobs] == [(job_id, 3)]
+        assert "token" not in str(jobs)
+
+        again = await client.get(f"{ROOMS}/qr-plates/{job_id}/pdf")
+        assert again.status_code == 200 and again.headers["x-excluded-count"] == "0"
+        _, reprinted = _pdf_tokens(again.content)
+        assert sorted(reprinted) == sorted(original)           # те же QR, без ротации
+        for token in original:
+            assert await _room_of(token) is not None
+
+    events = await db_execute(
+        migrator_engine, hotel.hotel_id,
+        "SELECT entity_id::text, data->>'plates' FROM audit_log "
+        "WHERE action = 'qr_plates.redownloaded'",
+    )
+    assert events == [(job_id, "3")]
+
+
+async def test_redownload_skips_reissued_qr(make_hotel: MakeHotel, make_staff: MakeStaff) -> None:
+    hotel = await make_hotel()
+    admin = await make_staff(hotel, role=StaffRole.HOTEL_ADMIN)
+    async with logged_in(admin) as client:
+        await client.post(f"{ROOMS}/bulk", json={"numbers": "201"}, headers=csrf(client))
+        printed = await client.post(f"{ROOMS}/qr-plates", json={}, headers=csrf(client))
+        job_id = printed.headers["x-print-job-id"]
+        rooms = {r["number"]: r["id"] for r in (await client.get(ROOMS)).json()}
+
+        # После печати QR номера 201 перевыпустили: его табличка из задания — мёртвая.
+        await client.post(f"{ROOMS}/{rooms['201']}/token", headers=csrf(client))
+        again = await client.get(f"{ROOMS}/qr-plates/{job_id}/pdf")
+        assert again.headers["x-plates-count"] == "1"
+        assert again.headers["x-excluded-count"] == "1"
+        _, [token] = _pdf_tokens(again.content)
+        assert str(await _room_of(token)) == rooms["102"]
+
+        await client.delete(f"{ROOMS}/{rooms['102']}/token", headers=csrf(client))
+        gone = await client.get(f"{ROOMS}/qr-plates/{job_id}/pdf")
+        assert gone.status_code == 409
+
+
+async def test_print_job_is_per_hotel_and_expires(
+    make_hotel: MakeHotel, make_staff: MakeStaff
+) -> None:
+    first, second = await make_hotel(), await make_hotel()
+    admin_1 = await make_staff(first, role=StaffRole.HOTEL_ADMIN)
+    admin_2 = await make_staff(second, role=StaffRole.HOTEL_ADMIN)
+    async with logged_in(admin_1) as client:
+        printed = await client.post(f"{ROOMS}/qr-plates", json={}, headers=csrf(client))
+        job_id = printed.headers["x-print-job-id"]
+    async with logged_in(admin_2, ip="10.60.0.2") as other:
+        assert (await other.get(f"{ROOMS}/qr-plates/{job_id}/pdf")).status_code == 404
+        assert (await other.get(f"{ROOMS}/qr-plates")).json() == []
+
+    await redis.delete(print_jobs.JOB_KEY.format(job_id=job_id))   # истекло 24 ч
+    async with logged_in(admin_1) as client:
+        response = await client.get(f"{ROOMS}/qr-plates/{job_id}/pdf")
+        assert response.status_code == 404
+        assert (await client.get(f"{ROOMS}/qr-plates")).json() == []

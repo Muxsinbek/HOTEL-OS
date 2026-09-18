@@ -31,6 +31,7 @@ class AuditAction(StrEnum):
     ROOM_DELETED = "room.deleted"
     ROOM_TOKEN_ISSUED = "room_token.issued"
     ROOM_TOKEN_REVOKED = "room_token.revoked"
+    QR_PLATES_REDOWNLOADED = "qr_plates.redownloaded"
     # услуги
     HOTEL_SERVICE_UPDATED = "hotel_service.updated"
 
