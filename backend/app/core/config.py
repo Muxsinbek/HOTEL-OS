@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -47,6 +47,43 @@ class Settings(BaseSettings):
 
     # ── Seed (только local/dev) ─────────────────────────────────
     seed_staff_password: SecretStr | None = None
+
+    # ── Безопасность ────────────────────────────────────────────
+    # HMAC-ключ: псевдонимизация IP/UA/email (keyed_hash) и CSRF-токены.
+    # Обязателен; вне local — не короче 32 символов и не dev-заглушка.
+    secret_key: SecretStr
+
+    # Сессии персонала (Redis)
+    session_idle_ttl_seconds: int = 12 * 3600
+    session_absolute_ttl_seconds: int = 30 * 24 * 3600
+    session_touch_interval_seconds: int = 60
+
+    # argon2id (RFC 9106 low-memory: t=3, m=64 MiB, p=4)
+    argon2_time_cost: int = 3
+    argon2_memory_cost_kib: int = 64 * 1024
+    argon2_parallelism: int = 4
+    # Одновременных хеширований на процесс: каждое берёт 64 MiB RAM и ядро CPU.
+    argon2_max_concurrency: int = 4
+
+    # Защита входа (app/modules/auth/throttle.py)
+    login_delay_cap_seconds: int = 8               # задержка по (аккаунт, IP): 0/1/2/4/8 с
+    login_delay_reset_seconds: int = 15 * 60       # сброс задержки без новых неудач
+    login_attack_window_seconds: int = 3600        # распределённая атака: за окно...
+    login_attack_min_failures: int = 20            # ...не меньше N неудач...
+    login_attack_min_ips: int = 3                  # ...с не меньше M разных IP → блок
+    login_admin_max_failed_attempts: int = 5       # hotel_admin: N неудач подряд → блок
+    login_lock_seconds: int = 15 * 60
+
+    @property
+    def cookie_secure(self) -> bool:
+        return self.environment != "local"
+
+    @model_validator(mode="after")
+    def _check_secret_key(self) -> "Settings":
+        key = self.secret_key.get_secret_value()
+        if self.environment != "local" and (len(key) < 32 or key.startswith("local-dev")):
+            raise ValueError("SECRET_KEY: вне local нужен случайный ключ длиной >= 32 символов")
+        return self
 
     def _url(
         self, user: str, password: SecretStr | None, driver: Driver, database: str | None

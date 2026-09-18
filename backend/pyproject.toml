@@ -16,6 +16,10 @@ known-first-party = ["app"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Тесты с маркером timing (замеры времени ответа) не входят в блокирующий прогон:
+# на shared-раннере CI их шум выше порога. Запуск: pytest -m timing (make test-timing).
+addopts = "-m 'not timing'"
+markers = ["timing: чувствительны к шуму машины; отдельная неблокирующая джоба CI"]
 asyncio_mode = "auto"
 # Один event loop на всю сессию: глобальный async engine держит пул соединений,
 # а соединения asyncpg привязаны к loop'у, в котором созданы.

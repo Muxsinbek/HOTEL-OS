@@ -6,12 +6,19 @@ from prometheus_fastapi_instrumentator import Instrumentator
 
 from app.api.v1.router import api_router
 from app.core.config import settings
+from app.core.errors import install_exception_handlers
+from app.core.logging import configure_logging
+from app.core.middleware import NoStoreMiddleware
+from app.core.security import warm_up_password_hasher
 from app.db.redis import redis
 from app.db.session import engine
+
+configure_logging(json_logs=settings.environment != "local")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await warm_up_password_hasher()
     yield
     # graceful shutdown — важно для будущего k8s
     await engine.dispose()
@@ -26,6 +33,11 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+install_exception_handlers(app)
+
+app.add_middleware(
+    NoStoreMiddleware, prefixes=("/api/v1/auth", "/api/v1/staff", "/api/v1/admin")
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],

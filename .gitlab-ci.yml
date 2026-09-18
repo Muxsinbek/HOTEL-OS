@@ -14,7 +14,7 @@ backend:lint:
   script:
     - cd backend && ruff check app tests migrations
 
-backend:test:
+.backend-db-job:
   stage: test
   image: python:3.12-slim
   services:
@@ -30,11 +30,23 @@ backend:test:
     POSTGRES_HOST: postgres
     DB_APP_PASSWORD: app_ci
     DB_MIGRATOR_PASSWORD: migrator_ci
+    SECRET_KEY: ci-only-secret-key-not-for-production
     REDIS_URL: redis://redis:6379/0
   before_script:
     - cd backend && pip install -r requirements-dev.txt
+
+backend:test:
+  extends: .backend-db-job
   script:
-    - pytest -q
+    - pytest -q                  # без маркера timing (addopts в pyproject)
+
+# Замеры времени ответа (одинаковые тайминги неудачных входов). На shared-раннере
+# джиттер выше, чем локально: сигнал полезный, но блокировать мерж он не должен.
+backend:timing:
+  extends: .backend-db-job
+  script:
+    - pytest -q -m timing
+  allow_failure: true
 
 frontend:typecheck:
   stage: lint

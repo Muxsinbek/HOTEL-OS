@@ -1,4 +1,4 @@
-import { getHealth, getReady } from "@/lib/api";
+import { getHealth, getReady } from "@/lib/api-server";
 
 export const dynamic = "force-dynamic";
 

@@ -1,9 +1,31 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from app.api.v1 import health
+from app.modules.auth.dependencies import STAFF_GUARD, require_roles
+from app.modules.auth.router import router as auth_router
+from app.modules.rooms.router import router as rooms_router
+from app.modules.staff.router import router as staff_admin_router
 
 api_router = APIRouter()
 api_router.include_router(health.router)
+api_router.include_router(auth_router)
+
+# /api/v1/staff/** — рабочие ручки персонала (любая роль).
+staff_router = APIRouter(
+    prefix="/staff",
+    dependencies=[*STAFF_GUARD, Depends(require_roles("hotel_admin", "reception"))],
+)
+staff_router.include_router(rooms_router)
+
+# /api/v1/admin/** — только hotel_admin.
+admin_router = APIRouter(
+    prefix="/admin",
+    dependencies=[*STAFF_GUARD, Depends(require_roles("hotel_admin"))],
+)
+admin_router.include_router(staff_admin_router)
+
+api_router.include_router(staff_router)
+api_router.include_router(admin_router)
 
 
 @api_router.get("/ping", tags=["health"])
