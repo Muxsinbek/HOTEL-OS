@@ -91,7 +91,9 @@ async def test_login_sets_cookies_and_me_returns_own_tenant(
 
 
 async def _failure_cases(tenants: Tenants, make_staff: MakeStaff) -> dict[str, tuple]:
-    """Пять видов неудачного входа; свежие аккаунты — чтобы не копились задержки."""
+    """Шесть видов неудачного входа; свежие аккаунты — чтобы не копились задержки."""
+    locked_admin = await make_staff(tenants.a, role=StaffRole.HOTEL_ADMIN)
+    await _fail("10.99.0.1", locked_admin.slug, locked_admin.email, times=5)  # admin-блокировка
     active = await make_staff(tenants.a)
     inactive = await make_staff(tenants.a, is_active=False)
     in_closed_hotel = await make_staff(tenants.c_inactive)
@@ -102,6 +104,7 @@ async def _failure_cases(tenants: Tenants, make_staff: MakeStaff) -> dict[str, t
         "inactive_user": ("alpha", inactive.email, DEFAULT_PASSWORD),   # пароль верный
         "inactive_hotel": ("charlie", in_closed_hotel.email, DEFAULT_PASSWORD),
         "unknown_hotel": ("no-such-hotel", ghost, DEFAULT_PASSWORD),
+        "locked_admin": ("alpha", locked_admin.email, DEFAULT_PASSWORD),   # пароль верный
     }
 
 
@@ -213,13 +216,19 @@ async def test_hotel_admin_is_locked_after_five_failures_then_unlocks(
         await _error_code(login(client, admin.slug, admin.email, f"wrong-password-{i}"))
         for i in range(5)
     ]
-    assert codes == ["invalid_credentials"] * 4 + ["account_locked"]
+    # Снаружи блокировка не видна: тот же ответ, что у любого аккаунта.
+    assert codes == ["invalid_credentials"] * 5
+    [(locked_until,)] = await db_execute(
+        migrator_engine, tenants.a.hotel_id,
+        "SELECT locked_until FROM staff_users WHERE id = :id", {"id": admin.id},
+    )
+    assert locked_until is not None
 
     await clear_rate_limits()   # 5/мин на пару уже исчерпан
     locked = await login(client, admin.slug, admin.email, admin.password)   # пароль верный
     assert locked.status_code == 401
-    assert locked.json()["error"]["code"] == "account_locked"
-    assert 1 <= int(locked.headers["Retry-After"]) <= settings.login_lock_seconds
+    assert locked.json() == INVALID                       # блокировка действует
+    assert "retry-after" not in locked.headers
 
     events = await db_execute(
         migrator_engine, tenants.a.hotel_id,
@@ -245,6 +254,23 @@ async def test_hotel_admin_is_locked_after_five_failures_then_unlocks(
     )
     assert (failed, locked_until) == (0, None)
     assert last_login_at is not None
+
+
+async def test_locked_admin_is_indistinguishable_from_reception(
+    tenants: Tenants, make_staff: MakeStaff, login_delays: list[float]
+) -> None:
+    """Раньше 5-я неудача админа давала мгновенный account_locked — это выдавало роль.
+    Теперь ответы и задержки совпадают с обычным аккаунтом при любом числе попыток."""
+    admin = await make_staff(tenants.a, role=StaffRole.HOTEL_ADMIN)
+    reception = await make_staff(tenants.a, role=StaffRole.RECEPTION)
+    observed = {}
+    for account in (admin, reception):
+        login_delays.clear()
+        codes = await _fail("10.98.0.1", account.slug, account.email, times=8)
+        observed[account.role] = (codes, list(login_delays))
+    assert observed[StaffRole.HOTEL_ADMIN] == observed[StaffRole.RECEPTION]
+    assert observed[StaffRole.HOTEL_ADMIN][0] == ["invalid_credentials"] * 8
+    assert observed[StaffRole.HOTEL_ADMIN][1] == [1, 2, 4, 8, 8, 8, 8]
 
 
 async def _distributed(slug: str, email: str, ips: list[str], total: int) -> list[str]:

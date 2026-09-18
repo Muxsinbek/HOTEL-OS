@@ -6,13 +6,14 @@
   (ровно одна проверка argon2 — настоящая или против dummy-хеша);
 - защита от перебора (throttle.py): задержка по паре (аккаунт, IP) и блокировка только
   при распределённой атаке — одинаково для существующих и несуществующих аккаунтов;
-- hotel_admin строже: 5 неудач подряд → блокировка 15 минут (счётчик в БД);
+- hotel_admin строже: 5 неудач подряд → блокировка 15 минут (счётчик в БД). Снаружи она
+  неразличима: тот же invalid_credentials и та же лестница задержек, что у reception —
+  иначе мгновенный account_locked выдавал бы, что email принадлежит администратору;
 - argon2 выполняется ВНЕ транзакций БД: соединение из пула не держится ~30 мс
   на CPU-работу, волна логинов не выедает пул у остального API.
 """
 
 import asyncio
-import math
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import NoReturn
@@ -125,21 +126,25 @@ async def login(
                     StaffUser.is_active,
                     StaffUser.role,
                     func.coalesce(StaffUser.locked_until > func.now(), False).label("locked"),
-                    func.date_part("epoch", StaffUser.locked_until - func.now()).label("lock_left"),
                 ).where(StaffUser.email == email)
             )
         ).one_or_none()
     if account is None:
         await _fail_without_account(attempt, hotel_id=hotel_id, reason="unknown_email")
 
-    if account.locked:
-        # Во время блокировки пароль не проверяем вовсе — ни правильный, ни нет.
+    # Распределённая атака: одна Redis-метка на любой аккаунт (есть он или нет),
+    # поэтому и ответ, и работа такие же, как в ветке «аккаунта нет».
+    if attack_left := await throttle.attack_lock_left(attempt.account):
         async with tenant_session(tenant) as session:
             _audit_failure(session, hotel_id, account.id, "locked", attempt)
         _log_failure("locked", attempt, locked=True)
-        raise _locked(math.ceil(float(account.lock_left)))
+        raise _locked(attack_left)
 
     password_ok = await verify_password_async(account.password_hash, password)
+    if account.locked:
+        # Блокировка hotel_admin по счётчику: снаружи — обычная неудача, даже с верным
+        # паролем (argon2 выполнен, задержка из той же лестницы, invalid_credentials).
+        await _masked_lock_failure(tenant, account.id, attempt)
     if not (password_ok and account.is_active):
         reason = "bad_password" if not password_ok else "inactive_user"
         await _register_failure(tenant, account.id, StaffRole(account.role), reason, attempt)
@@ -193,9 +198,13 @@ async def _register_failure(
     """Неудача существующего аккаунта: счётчик в БД + общая защита от перебора.
 
     Блокировка — если это hotel_admin с N-й неудачей подряд, либо если по аккаунту
-    идёт распределённая атака. Всё одним UPDATE, атомарно.
+    идёт распределённая атака. Всё одним UPDATE, атомарно. Наружу account_locked
+    отдаётся только для распределённой атаки (как и несуществующим аккаунтам);
+    блокировка админа по счётчику отвечает обычным invalid_credentials.
     """
     attack = await throttle.record_failure(attempt.account, attempt.meta.ip_hash)
+    if attack:
+        await throttle.set_attack_lock(attempt.account)
     admin_limit = and_(
         StaffUser.role == StaffRole.HOTEL_ADMIN,
         StaffUser.failed_attempts + 1 >= settings.login_admin_max_failed_attempts,
@@ -232,7 +241,33 @@ async def _register_failure(
                 ip_hash=attempt.meta.ip_hash, user_agent=attempt.meta.user_agent,
             )
     _log_failure(reason, attempt, locked=just_locked)
-    if just_locked:
+    if attack:
+        raise _locked(settings.login_lock_seconds)
+    raise InvalidCredentials()
+
+
+async def _masked_lock_failure(
+    tenant: TenantContext, staff_id: UUID, attempt: _Attempt
+) -> NoReturn:
+    """Попытка входа в заблокированный (по счётчику) аккаунт hotel_admin.
+
+    Считается как обычная неудача (лестница задержек, окно атаки), счётчик в БД не
+    трогаем — блокировка уже действует и не продлевается.
+    """
+    attack = await throttle.record_failure(attempt.account, attempt.meta.ip_hash)
+    if attack:
+        await throttle.set_attack_lock(attempt.account)
+    async with tenant_session(tenant) as session:
+        _audit_failure(session, tenant.hotel_id, staff_id, "locked", attempt)
+        if attack:
+            audit.record(
+                session, hotel_id=tenant.hotel_id, action=AuditAction.LOCKED,
+                actor_type=ActorType.SYSTEM, entity_type="staff_user", entity_id=staff_id,
+                data={"reason": "distributed_attack", "lock_seconds": settings.login_lock_seconds},
+                ip_hash=attempt.meta.ip_hash, user_agent=attempt.meta.user_agent,
+            )
+    _log_failure("locked", attempt, locked=True)
+    if attack:
         raise _locked(settings.login_lock_seconds)
     raise InvalidCredentials()
 
@@ -241,13 +276,13 @@ async def _fail_without_account(
     attempt: _Attempt, *, hotel_id: UUID | None, reason: str
 ) -> NoReturn:
     """Ветка «аккаунта нет»: та же работа и те же ответы, что у reception-аккаунта."""
-    retry_after = await throttle.shadow_lock_left(attempt.account)
+    retry_after = await throttle.attack_lock_left(attempt.account)
     if retry_after:
         reason = "locked"
     else:
         await verify_dummy_password(attempt.password)
         if await throttle.record_failure(attempt.account, attempt.meta.ip_hash):
-            await throttle.shadow_lock(attempt.account)
+            await throttle.set_attack_lock(attempt.account)
             retry_after = settings.login_lock_seconds
 
     if hotel_id is not None:   # для неизвестного/неактивного отеля писать аудит некуда

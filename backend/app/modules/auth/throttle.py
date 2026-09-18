@@ -7,7 +7,8 @@
 2. Блокировка аккаунта — только при распределённой атаке: ≥ 20 неудач за час с ≥ 3 IP.
    Это уже не опечатки, а перебор. Снимается сама (15 мин) или hotel_admin'ом.
 3. hotel_admin дополнительно блокируется по старому правилу (5 неудач подряд → 15 мин) —
-   это счётчик в БД, см. service.py.
+   счётчик в БД, см. service.py. Снаружи такая блокировка неотличима от обычной неудачи:
+   та же задержка, та же проверка argon2, тот же invalid_credentials.
 
 «Аккаунт» здесь — пара (slug отеля, email), независимо от того, есть ли такой сотрудник:
 задержки и распределённая блокировка одинаковы для существующих и несуществующих email,
@@ -25,7 +26,7 @@ from app.db.redis import redis
 
 DELAY_KEY = "login_delay:{{{account}}}:{ip}"      # (аккаунт, IP) → неудач подряд
 FAILURES_KEY = "login_failures:{{{account}}}"     # аккаунт → ZSET неудач за окно
-SHADOW_LOCK_KEY = "login_lock:{{{account}}}"      # блокировка аккаунта, которого нет в БД
+ATTACK_LOCK_KEY = "login_lock:{{{account}}}"      # блокировка при распределённой атаке
 
 # Сколько последних неудач хранить на аккаунт: память ограничена даже под ботнетом.
 _WINDOW_CAP = 1000
@@ -94,19 +95,23 @@ async def reset_delay(account: str, ip_hash: str) -> None:
     await redis.delete(DELAY_KEY.format(account=account, ip=ip_hash))
 
 
-async def shadow_lock_left(account: str) -> int:
-    ttl = await redis.ttl(SHADOW_LOCK_KEY.format(account=account))
+async def attack_lock_left(account: str) -> int:
+    """Сколько секунд ещё действует блокировка по распределённой атаке (0 — нет).
+
+    Одна метка для любого аккаунта — существующего или нет: поэтому ответы совпадают.
+    """
+    ttl = await redis.ttl(ATTACK_LOCK_KEY.format(account=account))
     return max(ttl, 0)
 
 
-async def shadow_lock(account: str) -> None:
+async def set_attack_lock(account: str) -> None:
     await redis.set(
-        SHADOW_LOCK_KEY.format(account=account), "1", ex=settings.login_lock_seconds
+        ATTACK_LOCK_KEY.format(account=account), "1", ex=settings.login_lock_seconds
     )
 
 
 async def clear(account: str) -> None:
     """Снять всё состояние защиты аккаунта (разблокировка hotel_admin'ом)."""
-    keys = [FAILURES_KEY.format(account=account), SHADOW_LOCK_KEY.format(account=account)]
+    keys = [FAILURES_KEY.format(account=account), ATTACK_LOCK_KEY.format(account=account)]
     keys += [key async for key in redis.scan_iter(match=DELAY_KEY.format(account=account, ip="*"))]
     await redis.delete(*keys)

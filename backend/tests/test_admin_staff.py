@@ -124,7 +124,7 @@ async def test_unlock_admin_after_failed_attempts(
             await _error_code(await login(attacker, hotel.slug, locked_admin.email, f"wrong-{i}"))
             for i in range(5)
         ]
-    assert codes[-1] == "account_locked"
+    assert codes == ["invalid_credentials"] * 5          # блокировка снаружи не видна
 
     async with logged_in(admin) as client:
         listed = {s["id"]: s for s in (await client.get(STAFF)).json()}
