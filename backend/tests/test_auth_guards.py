@@ -9,6 +9,7 @@ from app.main import app
 from app.modules.auth.dependencies import (
     csrf_protect,
     get_current_staff,
+    require_password_changed,
     require_roles,
     staff_rate_limit,
 )
@@ -42,14 +43,27 @@ def _guarded_routes() -> list[APIRoute]:
 # ── Проводка зависимостей ───────────────────────────────────────
 
 
-def test_every_guarded_route_runs_auth_csrf_ratelimit_first() -> None:
-    """Любая будущая ручка под /staff или /admin автоматически получает guard,
-    и именно в порядке аутентификация → CSRF → rate limit."""
+def test_every_guarded_route_runs_the_guard_chain_first() -> None:
+    """Любая будущая ручка под /staff или /admin автоматически получает guard, строго в
+    порядке аутентификация → смена временного пароля → CSRF → rate limit. Без гейта смены
+    пароля — только четыре ручки /auth/*, нужные, чтобы сменить пароль или выйти."""
     routes = _guarded_routes()
     assert {"/api/v1/staff/rooms", "/api/v1/admin/staff", ME} <= {r.path for r in routes}
+    session_only = set()
     for route in routes:
-        first = [d.call for d in route.dependant.dependencies[:3]]
-        assert first == [get_current_staff, csrf_protect, staff_rate_limit], route.path
+        calls = [d.call for d in route.dependant.dependencies]
+        if route.path.startswith("/api/v1/auth"):
+            assert calls[:3] == [get_current_staff, csrf_protect, staff_rate_limit], route.path
+            assert require_password_changed not in calls, route.path
+            session_only.add(route.path)
+        else:
+            assert calls[:4] == [
+                get_current_staff, require_password_changed, csrf_protect, staff_rate_limit
+            ], route.path
+    assert session_only == {
+        "/api/v1/auth/me", "/api/v1/auth/password/change",
+        "/api/v1/auth/logout", "/api/v1/auth/logout-all",
+    }
 
 
 async def test_guarded_routes_require_session(client) -> None:

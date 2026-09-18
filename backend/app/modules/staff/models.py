@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import CheckConstraint, SmallInteger, String, UniqueConstraint, true
+from sqlalchemy import CheckConstraint, SmallInteger, String, UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import (
@@ -38,6 +38,9 @@ class StaffUser(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     # после N неудач подряд и любому — при распределённой атаке (auth/throttle.py).
     failed_attempts: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
     locked_until: Mapped[datetime | None]
+    # Пароль выдан администратором (создание/сброс) → до смены сессия пускает только в
+    # /auth/*. Снимается исключительно успешной сменой пароля самим сотрудником.
+    must_change_password: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     __table_args__ = (
         UniqueConstraint("hotel_id", "id"),          # цель составных FK

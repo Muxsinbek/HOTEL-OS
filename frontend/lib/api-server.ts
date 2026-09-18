@@ -65,13 +65,18 @@ export const getMe = cache(async (): Promise<MeResult> => {
 
 /**
  * Сотрудник этого отеля или редирект: нет сессии → вход; чужой slug → свой отель;
- * admin: true и роль не hotel_admin → главная (API всё равно ответит 403).
+ * временный пароль не сменён → страница смены пароля (API до смены пускает только в
+ * /auth/*); admin: true и роль не hotel_admin → главная (API всё равно ответит 403).
  */
-export async function requireStaff(slug: string, opts: { admin?: boolean } = {}): Promise<Me> {
+export async function requireStaff(
+  slug: string,
+  opts: { admin?: boolean; allowPendingPassword?: boolean } = {},
+): Promise<Me> {
   const result = await getMe();
   if (result.status === "unauthenticated") redirect(`/${slug}/login`);
   const { me } = result;
   if (me.hotel.slug !== slug) redirect(`/${me.hotel.slug}/app`);
+  if (me.staff.must_change_password && !opts.allowPendingPassword) redirect(`/${slug}/password`);
   if (opts.admin && me.staff.role !== "hotel_admin") redirect(`/${slug}/app`);
   return me;
 }

@@ -21,7 +21,7 @@ from app.modules.auth.cookies import (
     set_session_cookies,
 )
 from app.modules.auth.dependencies import (
-    STAFF_GUARD,
+    SESSION_GUARD,
     CurrentStaff,
     get_current_staff,
     get_staff_session_record,
@@ -106,12 +106,15 @@ async def login(
         staff_user_id=result.record.staff_user_id,
         hotel_id=result.record.hotel_id,
         role=result.record.role,
+        must_change_password=result.must_change_password,
     )
 
 
 # ── Аутентифицированные ручки ───────────────────────────────────
 
-authed = APIRouter(dependencies=STAFF_GUARD)
+# SESSION_GUARD, а не STAFF_GUARD: эти ручки нужны и с временным паролем —
+# узнать о необходимости смены (/me), сменить его или выйти.
+authed = APIRouter(dependencies=SESSION_GUARD)
 
 
 @authed.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

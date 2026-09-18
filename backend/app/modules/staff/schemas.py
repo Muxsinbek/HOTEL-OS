@@ -26,6 +26,7 @@ class StaffOut(BaseModel):
     last_login_at: datetime | None
     failed_attempts: int
     locked_until: datetime | None
+    must_change_password: bool       # вошёл с выданным паролем и ещё не сменил его
 
 
 class StaffCreate(BaseModel):

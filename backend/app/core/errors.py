@@ -69,6 +69,12 @@ class Forbidden(AppError):
     message = "Not enough permissions"
 
 
+class PasswordChangeRequired(AppError):
+    status_code = 403
+    code = "password_change_required"
+    message = "Change your temporary password to continue"
+
+
 class NotFound(AppError):
     status_code = 404
     code = "not_found"

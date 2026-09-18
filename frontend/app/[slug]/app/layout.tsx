@@ -32,6 +32,9 @@ export default async function StaffLayout({
           <Link href={base} className="underline-offset-4 hover:underline">
             Главная
           </Link>
+          <Link href={`/${slug}/password`} className="underline-offset-4 hover:underline">
+            Сменить пароль
+          </Link>
           {isAdmin && (
             <>
               <Link href={`${base}/rooms`} className="underline-offset-4 hover:underline">

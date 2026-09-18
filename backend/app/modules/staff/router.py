@@ -73,6 +73,8 @@ async def create_staff(
         role=payload.role,
         locale=payload.locale,
         password_hash=await hash_password_async(password),
+        # Пароль знает администратор (а часто и весь рабочий чат) — сотрудник обязан сменить.
+        must_change_password=True,
     )
     session.add(user)
     await session.flush()
@@ -170,6 +172,7 @@ async def reset_staff_password(
         password = payload.password
 
     user.password_hash = await hash_password_async(password)
+    user.must_change_password = True
     user.locked_until = None
     user.failed_attempts = 0
     await session.flush()

@@ -15,6 +15,7 @@ export type Me = {
     role: StaffRole;
     locale: string;
     last_login_at: string | null;
+    must_change_password: boolean;
   };
   hotel: { id: string; slug: string; name: string; timezone: string; default_locale: string };
   session: { created_at: string; absolute_expires_at: string };
@@ -105,11 +106,21 @@ const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 
 export const authApi = {
   login: (hotelSlug: string, email: string, password: string) =>
-    apiFetch<{ staff_user_id: string; hotel_id: string; role: StaffRole }>(
-      "/api/v1/auth/login",
-      { method: "POST", ...json({ hotel_slug: hotelSlug, email, password }) },
-    ),
+    apiFetch<{
+      staff_user_id: string;
+      hotel_id: string;
+      role: StaffRole;
+      must_change_password: boolean;
+    }>("/api/v1/auth/login", {
+      method: "POST",
+      ...json({ hotel_slug: hotelSlug, email, password }),
+    }),
   logout: () => apiFetch<void>("/api/v1/auth/logout", { method: "POST" }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    apiFetch<{ revoked_sessions: number }>("/api/v1/auth/password/change", {
+      method: "POST",
+      ...json({ current_password: currentPassword, new_password: newPassword }),
+    }),
   me: () => apiFetch<Me>("/api/v1/auth/me"),
 };
 
@@ -141,6 +152,7 @@ export type StaffMember = {
   last_login_at: string | null;
   failed_attempts: number;
   locked_until: string | null;
+  must_change_password: boolean;
 };
 
 export type HotelServiceItem = {

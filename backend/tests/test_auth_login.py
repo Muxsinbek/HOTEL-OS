@@ -68,6 +68,7 @@ async def test_login_sets_cookies_and_me_returns_own_tenant(
         "staff_user_id": str(staff.id),
         "hotel_id": str(tenants.a.hotel_id),
         "role": "hotel_admin",
+        "must_change_password": False,
     }
     session_attrs = _cookie_attrs(response, "hs_session")
     assert {"httponly", "samesite=strict", "path=/"} <= session_attrs
@@ -84,7 +85,7 @@ async def test_login_sets_cookies_and_me_returns_own_tenant(
     assert body["hotel"]["slug"] == "alpha"
     assert body["staff"]["id"] == str(staff.id)
     assert body["staff"]["role"] == "hotel_admin"
-    assert "password" not in me.text
+    assert "password_hash" not in me.text and "$argon2" not in me.text
 
 
 # ── User enumeration ────────────────────────────────────────────

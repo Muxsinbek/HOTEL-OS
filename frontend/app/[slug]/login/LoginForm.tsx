@@ -31,8 +31,8 @@ export default function LoginForm({ slug }: { slug: string }) {
     setPending(true);
     setError(null);
     try {
-      await authApi.login(slug, email, password);
-      router.replace(`/${slug}/app`);
+      const result = await authApi.login(slug, email, password);
+      router.replace(result.must_change_password ? `/${slug}/password` : `/${slug}/app`);
       router.refresh();
     } catch (err) {
       if (err instanceof ApiError) {

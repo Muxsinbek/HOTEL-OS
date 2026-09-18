@@ -174,12 +174,23 @@ POST /auth/login {hotel_slug, email, password}
   → Set-Cookie: hs_session (HttpOnly) + csrf_token
 
 Каждый защищённый запрос (зависимости уровня роутера, строго в этом порядке):
-  get_current_staff  cookie → Redis → сверка с БД (сотрудник и отель активны, роль)
-                     → request.state.tenant = TenantContext(hotel_id)
-  csrf_protect       POST/PUT/PATCH/DELETE: X-CSRF-Token == cookie == HMAC(сессии)
-  staff_rate_limit   120/мин на сессию
-  require_roles(...) для /admin/** — только hotel_admin
+  get_current_staff         cookie → Redis → сверка с БД (сотрудник и отель активны, роль)
+                            → request.state.tenant = TenantContext(hotel_id)
+  require_password_changed  временный пароль не сменён → 403 password_change_required
+                            (только /staff/**, /admin/**)
+  csrf_protect              POST/PUT/PATCH/DELETE: X-CSRF-Token == cookie == HMAC(сессии)
+  staff_rate_limit          120/мин на сессию
+  require_roles(...)        для /admin/** — только hotel_admin
 ```
+
+**Временный пароль нужно сменить.** Пароль, выданный администратором (создание сотрудника
+или сброс), ставит `must_change_password`. Флаг снимается только успешным
+`/auth/password/change`. До этого сессия пускает лишь в `/auth/me`, `/auth/password/change`,
+`/auth/logout` и `/auth/logout-all` (`SESSION_GUARD`), всё остальное — 403
+`password_change_required`. Фронт после входа сразу ведёт на `/{slug}/password`.
+- Причина: временные пароли пересылают в рабочих чатах и не меняют.
+- Выход оставлен доступным: иначе на общем компьютере ресепшена оставалась бы живая сессия
+  человека, который не стал менять пароль.
 
 Роль берётся **из БД** на каждом запросе, а не из сессии: понижение роли или деактивация
 действуют сразу. Деактивированный сотрудник получает 401 на следующем же запросе, и все его
@@ -268,7 +279,7 @@ Denylist: ~9 100 паролей длиной от 10 символов из NCSC 
 |---|---|
 | 401 | `invalid_credentials`, `account_locked` (+ `Retry-After`), `not_authenticated` (+ удаление cookies) |
 | 400 | `invalid_credentials` — неверный текущий пароль при смене (сессия при этом валидна) |
-| 403 | `csrf_failed`, `forbidden` |
+| 403 | `csrf_failed`, `forbidden`, `password_change_required` |
 | 404 / 409 | `not_found`, `conflict` |
 | 422 | `validation_error` (без эха присланных значений — там бывают пароли), `weak_password` (`details.reasons`) |
 | 429 | `rate_limited` (+ `Retry-After`) |
@@ -385,8 +396,9 @@ upsert в `hotel_services`.
 - Себя нельзя выключить и сбросить себе пароль через админку (для этого `/auth/password/change`).
 - Разблокировка чистит и окно распределённой атаки. Иначе первая же опечатка после
   разблокировки тут же заблокировала бы аккаунт снова.
-- Почты нет, поэтому временный пароль админ передаёт лично. Принудительной смены пароля при
-  первом входе пока нет (см. «Дальше»).
+- Почты нет, поэтому временный пароль админ передаёт лично. При первом входе сотрудник обязан
+  задать свой (`must_change_password`, см. «Аутентификация персонала»). Флаг ставится и на
+  пароль, который админ задал сам: его знает не только сотрудник.
 
 | Переменная | По умолчанию |
 |---|---|
@@ -458,9 +470,10 @@ backend/
     cli/         db_bootstrap, seed
     api/v1/      health, router (сборка /auth, /staff, /admin)
   migrations/    0001 схема · 0002 RLS, гранты, резолверы · 0003 блокировка входа, audit ip_hash
+                 · 0004 must_change_password
   tests/
 frontend/
-  app/[slug]/login   форма входа
+  app/[slug]/login   форма входа       app/[slug]/password  смена (в т.ч. обязательная) пароля
   app/[slug]/app     layout (сессия + навигация), главная, rooms/, services/, staff/ (hotel_admin)
   lib/api.ts         браузер: fetch + credentials + X-CSRF-Token
   lib/api-server.ts  Server Components: проброс cookie в API, requireStaff(slug, {admin})
@@ -476,4 +489,3 @@ frontend/
   После неё сценарий работает end-to-end через API.
 - **Phase 6 — дашборд ресепшена + SSE + Telegram-бот.**
 
-Отложено, но стоит сделать до пилота: принудительная смена временного пароля при первом входе.

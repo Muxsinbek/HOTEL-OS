@@ -29,6 +29,7 @@ class LoginResponse(BaseModel):
     staff_user_id: UUID
     hotel_id: UUID
     role: StaffRole
+    must_change_password: bool     # true → до смены доступны только /auth/*
 
 
 class PasswordChangeRequest(BaseModel):
@@ -51,6 +52,7 @@ class MeStaff(BaseModel):
     role: StaffRole
     locale: str
     last_login_at: datetime | None
+    must_change_password: bool
 
 
 class MeHotel(BaseModel):

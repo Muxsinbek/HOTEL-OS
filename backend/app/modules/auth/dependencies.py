@@ -1,9 +1,14 @@
 """Зависимости аутентификации персонала.
 
-Порядок на защищённых роутерах (STAFF_GUARD, подключается на уровне роутера):
-    get_current_staff  — сессия из Redis + сверка с БД; ставит request.state.tenant
-    csrf_protect       — для небезопасных методов
-    staff_rate_limit   — 120/мин на сессию
+Порядок на защищённых роутерах (подключается на уровне роутера):
+    get_current_staff         — сессия из Redis + сверка с БД; ставит request.state.tenant
+    require_password_changed  — временный пароль не сменён → 403 (только STAFF_GUARD)
+    csrf_protect              — для небезопасных методов
+    staff_rate_limit          — 120/мин на сессию
+
+STAFF_GUARD   — /staff/**, /admin/**: вся работа, только после смены временного пароля.
+SESSION_GUARD — /auth/me, /auth/password/change, /auth/logout, /auth/logout-all: то, что
+                нужно, чтобы сменить пароль или уйти, — доступно и с временным паролем.
 Router-level зависимости FastAPI выполняет раньше зависимостей эндпоинта, поэтому
 get_session в эндпоинте всегда видит уже установленного тенанта — порядок
 параметров в сигнатуре хендлера роли не играет.
@@ -19,7 +24,7 @@ import structlog
 from fastapi import Depends, Request
 from sqlalchemy import select
 
-from app.core.errors import CsrfFailed, Forbidden, NotAuthenticated
+from app.core.errors import CsrfFailed, Forbidden, NotAuthenticated, PasswordChangeRequired
 from app.core.rate_limit import RateLimit
 from app.core.tenancy import TenantContext
 from app.db.session import tenant_session
@@ -45,6 +50,7 @@ class CurrentStaff:
     hotel_id: UUID
     role: StaffRole          # из БД на момент запроса, не из сессии
     session_id: str          # sha256(sid), не сам sid
+    must_change_password: bool = False
 
 
 def _unauthenticated() -> NotAuthenticated:
@@ -70,6 +76,7 @@ async def get_current_staff(
                 select(
                     StaffUser.is_active.label("staff_active"),
                     StaffUser.role,
+                    StaffUser.must_change_password,
                     Hotel.is_active.label("hotel_active"),
                 )
                 .join(Hotel, Hotel.id == StaffUser.hotel_id)
@@ -91,6 +98,7 @@ async def get_current_staff(
         hotel_id=record.hotel_id,
         role=StaffRole(row.role),
         session_id=record.key_hash,
+        must_change_password=row.must_change_password,
     )
     request.state.tenant = TenantContext(record.hotel_id)
     request.state.staff = staff
@@ -139,8 +147,27 @@ password_change_rate_limit = RateLimit(
     _by_staff_user, limit=5, window=15 * 60, scope="password_change"
 )
 
-# Порядок важен: аутентификация (+ тенант) → CSRF → rate limit.
+async def require_password_changed(
+    staff: Annotated[CurrentStaff, Depends(get_current_staff)],
+) -> None:
+    """Пароль выдан администратором и ещё не сменён → только /auth/*.
+
+    Временные пароли пересылают в рабочих чатах и не меняют — без этого гейта
+    такой пароль жил бы вечно.
+    """
+    if staff.must_change_password:
+        raise PasswordChangeRequired()
+
+
+# Порядок важен: аутентификация (+ тенант) → смена пароля → CSRF → rate limit.
 STAFF_GUARD = [
+    Depends(get_current_staff),
+    Depends(require_password_changed),
+    Depends(csrf_protect),
+    Depends(staff_rate_limit),
+]
+
+SESSION_GUARD = [
     Depends(get_current_staff),
     Depends(csrf_protect),
     Depends(staff_rate_limit),

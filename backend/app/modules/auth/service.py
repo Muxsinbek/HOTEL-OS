@@ -71,6 +71,7 @@ class ClientMeta:
 class LoginSuccess:
     sid: str
     record: StaffSessionRecord
+    must_change_password: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,7 +157,7 @@ async def login(
         values: dict = {"failed_attempts": 0, "locked_until": None, "last_login_at": func.now()}
         if new_hash is not None:
             values["password_hash"] = new_hash
-        role = (
+        updated = (
             await session.execute(
                 update(StaffUser)
                 .where(
@@ -166,12 +167,13 @@ async def login(
                     or_(StaffUser.locked_until.is_(None), StaffUser.locked_until <= func.now()),
                 )
                 .values(**values)
-                .returning(StaffUser.role)
+                .returning(StaffUser.role, StaffUser.must_change_password)
                 .execution_options(synchronize_session=False)
             )
-        ).scalar_one_or_none()
-        if role is None:
+        ).one_or_none()
+        if updated is None:
             raise InvalidCredentials()
+        role, must_change_password = updated
         audit.record(
             session, hotel_id=hotel_id, action=AuditAction.LOGIN_SUCCESS,
             actor_type=ActorType.STAFF, actor_staff_id=account.id,
@@ -189,7 +191,7 @@ async def login(
         hotel_id=str(hotel_id), staff_user_id=str(account.id), session=record.key_hash[:12],
         password_rehashed=new_hash is not None,
     )
-    return LoginSuccess(sid=sid, record=record)
+    return LoginSuccess(sid=sid, record=record, must_change_password=must_change_password)
 
 
 async def _register_failure(
@@ -361,6 +363,7 @@ async def change_password(
         raise WeakPassword(details={"reasons": problems})
 
     user.password_hash = await hash_password_async(new_password)
+    user.must_change_password = False      # единственное место, где флаг снимается
     await session.flush()
     # Сначала отзыв, потом коммит (в get_session): если коммит упадёт, другие
     # устройства просто перелогинятся. Обратный порядок хуже — сессии угонщика

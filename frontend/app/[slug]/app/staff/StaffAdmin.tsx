@@ -104,8 +104,8 @@ export default function StaffAdmin({
             <code className="rounded bg-white px-1.5 py-0.5 font-mono">{secret.password}</code>
           </p>
           <p className="mt-1 text-neutral-600">
-            Передайте его лично — больше он нигде не показывается. Попросите сотрудника сменить
-            пароль после первого входа.
+            Передайте его лично — больше он нигде не показывается. При первом входе система
+            потребует задать свой пароль; до этого сотрудник не сможет работать.
           </p>
           <button type="button" className={`${button} mt-2`} onClick={() => setSecret(null)}>
             Скрыть
@@ -157,7 +157,9 @@ export default function StaffAdmin({
                     ? "выключен"
                     : isLocked(member)
                       ? "вход заблокирован"
-                      : "активен"}
+                      : member.must_change_password
+                        ? "ждёт смены пароля"
+                        : "активен"}
                 </td>
                 <td className="flex flex-wrap justify-end gap-2 py-2">
                   {isLocked(member) && (
