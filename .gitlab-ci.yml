@@ -1,0 +1,43 @@
+stages: [lint, test]
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+cache:
+  paths: [.cache/pip, frontend/node_modules]
+
+backend:lint:
+  stage: lint
+  image: python:3.12-slim
+  before_script:
+    - pip install ruff==0.8.4
+  script:
+    - cd backend && ruff check app tests
+
+backend:test:
+  stage: test
+  image: python:3.12-slim
+  services:
+    - name: postgres:16-alpine
+      alias: postgres
+    - name: redis:7-alpine
+      alias: redis
+  variables:
+    POSTGRES_DB: hotelos
+    POSTGRES_USER: hotelos
+    POSTGRES_PASSWORD: hotelos
+    POSTGRES_HOST: postgres
+    REDIS_URL: redis://redis:6379/0
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends build-essential libpq-dev
+    - cd backend && pip install -r requirements-dev.txt
+  script:
+    - pytest -q
+
+frontend:typecheck:
+  stage: lint
+  image: node:22-alpine
+  before_script:
+    - cd frontend && npm ci || npm install
+  script:
+    - npm run typecheck

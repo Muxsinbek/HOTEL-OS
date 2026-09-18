@@ -1,0 +1,48 @@
+import time
+
+from fastapi import APIRouter, Response, status
+from sqlalchemy import text
+
+from app.core.config import settings
+from app.db.redis import redis
+from app.db.session import SessionFactory
+
+router = APIRouter(tags=["health"])
+STARTED_AT = time.monotonic()
+
+
+@router.get("/healthz")
+async def healthz() -> dict:
+    """Liveness: процесс жив. Никаких внешних зависимостей — иначе рестарт-петля."""
+    return {
+        "status": "ok",
+        "service": settings.app_name,
+        "version": settings.app_version,
+        "environment": settings.environment,
+        "uptime_seconds": round(time.monotonic() - STARTED_AT, 1),
+    }
+
+
+@router.get("/readyz")
+async def readyz(response: Response) -> dict:
+    """Readiness: можем ли обслуживать трафик (PostgreSQL + Redis доступны)."""
+    checks: dict[str, str] = {}
+
+    try:
+        async with SessionFactory() as session:
+            await session.execute(text("SELECT 1"))
+        checks["postgres"] = "ok"
+    except Exception as exc:  # noqa: BLE001
+        checks["postgres"] = f"error: {type(exc).__name__}"
+
+    try:
+        await redis.ping()
+        checks["redis"] = "ok"
+    except Exception as exc:  # noqa: BLE001
+        checks["redis"] = f"error: {type(exc).__name__}"
+
+    ready = all(v == "ok" for v in checks.values())
+    if not ready:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+
+    return {"ready": ready, "checks": checks}
