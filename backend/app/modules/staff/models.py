@@ -34,8 +34,12 @@ class StaffUser(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(default=True, server_default=true())
     locale: Mapped[str] = mapped_column(String(2), default="ru", server_default="ru")
     last_login_at: Mapped[datetime | None]
+<<<<<<< HEAD
     # Неудачные входы подряд (сброс при успехе). locked_until ставится hotel_admin'у
     # после N неудач подряд и любому — при распределённой атаке (auth/throttle.py).
+=======
+    # Блокировка входа: N неудач подряд → locked_until. Успешный вход обнуляет.
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
     failed_attempts: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
     locked_until: Mapped[datetime | None]
 

@@ -3,4 +3,7 @@ pytest==8.3.4
 pytest-asyncio==0.25.0
 httpx==0.28.1
 ruff==0.8.4
+<<<<<<< HEAD
 pypdf==5.1.0
+=======
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f

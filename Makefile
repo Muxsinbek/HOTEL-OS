@@ -68,9 +68,12 @@ psql-app: ## psql ролью hotelos_app (как API: под RLS)
 test: ## Тесты бэкенда (отдельная БД hotelos_test, пересоздаётся)
 	$(API) pytest -q
 
+<<<<<<< HEAD
 test-timing: ## Тесты с замерами времени (в CI — неблокирующая джоба)
 	$(API) pytest -q -m timing
 
+=======
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 lint: ## Линтеры
 	$(API) ruff check app tests migrations
 	$(COMPOSE) exec web npm run typecheck
@@ -80,4 +83,8 @@ health: ## Проверить готовность
 	@curl -sS  http://localhost:8000/api/v1/readyz  | python3 -m json.tool
 
 .PHONY: help init up down clean logs logs-api ps sh-api db-bootstrap migrate downgrade \
+<<<<<<< HEAD
 	revision seed seed-reset db-reset psql psql-app test test-timing lint health
+=======
+	revision seed seed-reset db-reset psql psql-app test lint health
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f

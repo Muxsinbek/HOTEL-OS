@@ -16,16 +16,23 @@ known-first-party = ["app"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+<<<<<<< HEAD
 # Тесты с маркером timing (замеры времени ответа) не входят в блокирующий прогон:
 # на shared-раннере CI их шум выше порога. Запуск: pytest -m timing (make test-timing).
 addopts = "-m 'not timing'"
 markers = ["timing: чувствительны к шуму машины; отдельная неблокирующая джоба CI"]
+=======
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 asyncio_mode = "auto"
 # Один event loop на всю сессию: глобальный async engine держит пул соединений,
 # а соединения asyncpg привязаны к loop'у, в котором созданы.
 asyncio_default_fixture_loop_scope = "session"
+<<<<<<< HEAD
 filterwarnings = [
     "error::sqlalchemy.exc.SAWarning",
     # reportlab 4.2 трогает ast.NameConstant при импорте — не наш код
     "ignore:ast.NameConstant is deprecated:DeprecationWarning:reportlab.lib.rl_safe_eval",
 ]
+=======
+filterwarnings = ["error::sqlalchemy.exc.SAWarning"]
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f

@@ -5,7 +5,11 @@ Digital Concierge для гостиниц. Гость сканирует QR в �
 Telegram-группу → гость видит статус.
 
 **Состояние:** Phase 1 (скелет) · Phase 2 (БД: схема, миграции, RLS, seed) · Phase 3 (аутентификация
+<<<<<<< HEAD
 и авторизация персонала) · Phase 4 (номера, QR-таблички, услуги, управление персоналом).
+=======
+и авторизация персонала).
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
 ## Запуск
 
@@ -17,8 +21,12 @@ make init        # .env → build → up → роли БД → миграции 
 Показываются они **один раз**: в БД хранится только `sha256(token)`. Чтобы получить новые — `make seed-reset`.
 
 Вход персонала: http://localhost:3000/demo/login — `admin@demo.hotelos.uz` или `reception@demo.hotelos.uz`,
+<<<<<<< HEAD
 пароль из `SEED_STAFF_PASSWORD` (в `.env.example` — `demo-password-2026`). Под `hotel_admin` в
 навигации появляются «Номера и QR», «Услуги», «Сотрудники».
+=======
+пароль из `SEED_STAFF_PASSWORD` (в `.env.example` — `demo-password-2026`).
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
 <details>
 <summary>Без make (Windows / PowerShell)</summary>
@@ -230,6 +238,7 @@ async def list_requests(session: Annotated[AsyncSession, Depends(get_session)]):
 - Неверный пароль, несуществующий email, неактивный сотрудник, неактивный или несуществующий
   отель — **один и тот же** ответ `401 invalid_credentials`. Во всех случаях выполняется ровно
   одна проверка argon2: настоящая или против dummy-хеша.
+<<<<<<< HEAD
 - **Задержка вместо блокировки** (`app/modules/auth/throttle.py`). Перед проверкой пароля сервер
   ждёт 0 / 1 / 2 / 4 / 8 с — по числу неудач подряд с пары (аккаунт, IP). Потолок 8 с, сброс
   после успешного входа или через 15 минут без неудач. Ресепшен, который ночью трижды
@@ -246,6 +255,12 @@ async def list_requests(session: Annotated[AsyncSession, Depends(get_session)]):
 - Компромисс: строгое правило для `hotel_admin` различимо снаружи. Пятая неудача подряд
   блокирует только админа, так что атакующий может узнать, что email принадлежит
   администратору этого отеля. Остальные случаи неразличимы.
+=======
+- 5 неудач подряд → `401 account_locked` на 15 минут. Пароль в это время не проверяется вовсе.
+  Успешный вход обнуляет счётчик.
+- Для несуществующих аккаунтов блокировка **имитируется** в Redis (`login_shadow:*`). Иначе
+  `account_locked` на пятой попытке выдавал бы, что email существует.
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 - argon2id `t=3, m=64 MiB, p=4` выполняется в пуле потоков: event loop не блокируется. Одновременно
   не больше `ARGON2_MAX_CONCURRENCY` вызовов (память), и всегда вне транзакции БД (пул соединений).
   Хеш со старыми параметрами пересчитывается при успешном входе.
@@ -276,8 +291,12 @@ Denylist: ~9 100 паролей длиной от 10 символов из NCSC 
 ### Аудит
 
 `audit_log`: `staff.login.success`, `staff.login.failed` (`reason`: `bad_password`, `unknown_email`,
+<<<<<<< HEAD
 `inactive_user`, `locked`), `staff.locked` (`reason`: `distributed_attack`,
 `admin_failed_attempts`), `staff.logout`, `staff.logout_all`,
+=======
+`inactive_user`, `locked`), `staff.locked`, `staff.logout`, `staff.logout_all`,
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 `staff.password_changed`, `staff.deactivated`. Email — маска и HMAC, IP — `ip_hash`. Попытки входа в
 несуществующий или неактивный отель в аудит не попадают (писать некуда), только в лог.
 
@@ -312,6 +331,7 @@ curl -b jar localhost:8000/api/v1/auth/me                      # 401 not_authent
 | `SESSION_IDLE_TTL_SECONDS` / `SESSION_ABSOLUTE_TTL_SECONDS` | 43200 / 2592000 |
 | `ARGON2_TIME_COST` / `ARGON2_MEMORY_COST_KIB` / `ARGON2_PARALLELISM` | 3 / 65536 / 4 |
 | `ARGON2_MAX_CONCURRENCY` | 4 — одновременных хеширований на процесс (×64 MiB RAM) |
+<<<<<<< HEAD
 | `LOGIN_DELAY_CAP_SECONDS` / `LOGIN_DELAY_RESET_SECONDS` | 8 / 900 — задержка по (аккаунт, IP) |
 | `LOGIN_ATTACK_WINDOW_SECONDS` / `_MIN_FAILURES` / `_MIN_IPS` | 3600 / 20 / 3 — распределённая атака |
 | `LOGIN_ADMIN_MAX_FAILED_ATTEMPTS` / `LOGIN_LOCK_SECONDS` | 5 / 900 |
@@ -378,6 +398,9 @@ upsert в `hotel_services`.
 | Переменная | По умолчанию |
 |---|---|
 | `PDF_FONT_REGULAR` / `PDF_FONT_BOLD` | `/usr/share/fonts/truetype/dejavu/DejaVuSans{,-Bold}.ttf` |
+=======
+| `LOGIN_MAX_FAILED_ATTEMPTS` / `LOGIN_LOCK_SECONDS` | 5 / 900 |
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
 ## Тесты
 
@@ -395,9 +418,13 @@ upsert в `hotel_services`.
 - **Аутентификация** (`test_auth_*.py`, тоже ролью `hotelos_app`, запросы через ASGI-приложение):
   - cookie и тенант в `/me`;
   - пять видов неудачного входа дают байт-в-байт одинаковый ответ и время в пределах ×1.5;
+<<<<<<< HEAD
   - расписание задержек 0/1/2/4/8 по (аккаунт, IP); распределённая блокировка (3 IP — да, 2 — нет);
     строгая блокировка `hotel_admin` и её истечение; несуществующий email защищён так же, как
     reception; пересчёт устаревшего хеша;
+=======
+  - блокировка и её истечение, имитация блокировки для несуществующих email, пересчёт хеша;
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
   - logout / logout-all / деактивация / смена пароля;
   - idle- и absolute-TTL;
   - CSRF, включая чужой токен и подброшенную cookie;
@@ -405,6 +432,7 @@ upsert в `hotel_services`.
   - роли: роль из БД, reception → 403 на `/admin`;
   - все GET-ручки персонала отеля A не содержат ни одного идентификатора отеля B;
   - сырого sid нет ни в Redis, ни в логах.
+<<<<<<< HEAD
 - **Админка** (`test_admin_*.py`):
   - разбор диапазонов, bulk-создание;
   - ротация и отзыв QR (старый токен перестаёт резолвиться, сессии гаснут);
@@ -422,6 +450,12 @@ Redis в тестах — отдельная логическая БД 15, оч�
 Тесты с маркером `timing` (замер времени ответа) исключены из `make test` и блокирующей джобы:
 на shared-раннере их шум выше порога. Запуск — `make test-timing`, в CI — отдельная джоба
 `backend:timing` с `allow_failure`.
+=======
+- **Резолверы**, **миграции** (модели = схема, имена CHECK-ограничений, `downgrade base` начисто),
+  **seed**, **health**.
+
+Redis в тестах — отдельная логическая БД 15, очищается перед каждым тестом.
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
 ## Структура
 
@@ -435,25 +469,37 @@ backend/
     modules/
       auth/      router, service (вход, смена пароля), sessions (Redis), dependencies
                  (get_current_staff, csrf_protect, require_roles, STAFF_GUARD), cookies, schemas
+<<<<<<< HEAD
       rooms/     модель, service (диапазоны, выпуск/отзыв QR), plates (PDF), router
                  (/staff/rooms, /admin/rooms)
       staff/     модель, service (последний админ, временные пароли), schemas, /admin/staff
       catalog/   модели, справочник 5 услуг, /admin/services
       audit/     модель + record() / record_staff_action()
       hotels, guests, requests, telegram — модели
+=======
+      staff/     модель + /admin/staff        rooms/   модель + /staff/rooms
+      audit/     модель + record()            hotels, guests, catalog, requests, telegram
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
     cli/         db_bootstrap, seed
     api/v1/      health, router (сборка /auth, /staff, /admin)
   migrations/    0001 схема · 0002 RLS, гранты, резолверы · 0003 блокировка входа, audit ip_hash
   tests/
 frontend/
+<<<<<<< HEAD
   app/[slug]/login   форма входа
   app/[slug]/app     layout (сессия + навигация), главная, rooms/, services/, staff/ (hotel_admin)
   lib/api.ts         браузер: fetch + credentials + X-CSRF-Token
   lib/api-server.ts  Server Components: проброс cookie в API, requireStaff(slug, {admin})
+=======
+  app/[slug]/login   форма входа          app/[slug]/app   защищённая страница
+  lib/api.ts         браузер: fetch + credentials + X-CSRF-Token
+  lib/api-server.ts  Server Components: проброс cookie в API
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 ```
 
 ## Дальше
 
+<<<<<<< HEAD
 - **Phase 5 — вертикальный срез:**
   - гостевая сессия по QR и создание заявки;
   - API смены статусов со state machine;
@@ -463,3 +509,9 @@ frontend/
 - **Phase 6 — дашборд ресепшена + SSE + Telegram-бот.**
 
 Отложено, но стоит сделать до пилота: принудительная смена временного пароля при первом входе.
+=======
+**Phase 4 — заявки для персонала (предложение, ждёт подтверждения):** API списка заявок и смены
+статусов (`requests` + `request_events`, переходы new → accepted → in_progress → done/cancelled),
+real-time дашборд ресепшена через SSE + Redis Pub/Sub (`hotel:{id}:events`), управление персоналом
+для `hotel_admin` (создание, роли, снятие блокировки входа).
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f

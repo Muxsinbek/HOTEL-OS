@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     # Одновременных хеширований на процесс: каждое берёт 64 MiB RAM и ядро CPU.
     argon2_max_concurrency: int = 4
 
+<<<<<<< HEAD
     # Защита входа (app/modules/auth/throttle.py)
     login_delay_cap_seconds: int = 8               # задержка по (аккаунт, IP): 0/1/2/4/8 с
     login_delay_reset_seconds: int = 15 * 60       # сброс задержки без новых неудач
@@ -79,6 +80,12 @@ class Settings(BaseSettings):
     pdf_font_regular: str = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     pdf_font_bold: str = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
+=======
+    # Блокировка входа
+    login_max_failed_attempts: int = 5
+    login_lock_seconds: int = 15 * 60
+
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
     @property
     def cookie_secure(self) -> bool:
         return self.environment != "local"

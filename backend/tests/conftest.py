@@ -66,7 +66,10 @@ from app.db.models import (  # noqa: E402
 from app.db.redis import redis as app_redis  # noqa: E402
 from app.db.session import SharedDatabaseRouter, tenant_session  # noqa: E402
 from app.main import app  # noqa: E402
+<<<<<<< HEAD
 from app.modules.auth import service as auth_service  # noqa: E402
+=======
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 from app.modules.requests.models import ActorType, RequestEventType  # noqa: E402
 from app.modules.staff.models import StaffRole  # noqa: E402
 
@@ -286,11 +289,16 @@ DEFAULT_PASSWORD = "correct-horse-battery-staple"
 
 @pytest_asyncio.fixture(autouse=True)
 async def clean_redis() -> AsyncIterator[None]:
+<<<<<<< HEAD
     """Сессии, rate limit и состояние защиты входа не переживают тест."""
+=======
+    """Сессии, rate limit и теневые блокировки не переживают тест."""
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
     await app_redis.flushdb()
     yield
 
 
+<<<<<<< HEAD
 @pytest.fixture(autouse=True)
 def login_delays(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """Задержки входа (0/1/2/4/8 с) записываются, а не выжидаются.
@@ -306,6 +314,8 @@ def login_delays(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return recorded
 
 
+=======
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 @dataclass(frozen=True)
 class StaffAccount:
     id: UUID
@@ -397,6 +407,7 @@ async def clear_rate_limits() -> None:
     keys = [key async for key in app_redis.scan_iter(match="rl:*")]
     if keys:
         await app_redis.delete(*keys)
+<<<<<<< HEAD
 
 
 # ── Админка отеля (Phase 4) ─────────────────────────────────────
@@ -427,3 +438,5 @@ async def logged_in(
     async with api_client(ip) as client:
         await login_as(client, account)
         yield client
+=======
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f

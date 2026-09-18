@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 """/api/v1/admin/staff — управление персоналом отеля (только hotel_admin)."""
 
 from typing import Annotated
@@ -25,10 +26,31 @@ from app.modules.staff.schemas import (
     StaffOut,
     StaffUpdate,
 )
+=======
+from datetime import datetime
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import Conflict, NotFound
+from app.core.request_meta import ip_hash, user_agent
+from app.db.session import get_session
+from app.modules.audit import service as audit
+from app.modules.audit.service import AuditAction
+from app.modules.auth.dependencies import CurrentStaff, get_current_staff
+from app.modules.auth.sessions import StaffSessionStore, get_session_store
+from app.modules.requests.models import ActorType
+from app.modules.staff.models import StaffRole, StaffUser
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
 router = APIRouter(prefix="/staff", tags=["admin: staff"])
 
 DbSession = Annotated[AsyncSession, Depends(get_session)]
+<<<<<<< HEAD
 Admin = Annotated[CurrentStaff, Depends(get_current_staff)]
 Store = Annotated[StaffSessionStore, Depends(get_session_store)]
 
@@ -41,6 +63,21 @@ def _audit(
         session, request, hotel_id=admin.hotel_id, staff_user_id=admin.staff_user_id,
         action=action, entity_type="staff_user", entity_id=user.id, data=data,
     )
+=======
+
+
+class StaffOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    email: str
+    full_name: str
+    role: StaffRole
+    is_active: bool
+    locale: str
+    last_login_at: datetime | None
+    locked_until: datetime | None
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
 
 @router.get("", response_model=list[StaffOut])
@@ -48,6 +85,7 @@ async def list_staff(session: DbSession) -> list[StaffUser]:
     return list((await session.execute(select(StaffUser).order_by(StaffUser.email))).scalars())
 
 
+<<<<<<< HEAD
 @router.post("", response_model=StaffCreated, status_code=status.HTTP_201_CREATED)
 async def create_staff(
     payload: StaffCreate, request: Request, admin: Admin, session: DbSession
@@ -179,3 +217,32 @@ async def reset_staff_password(
     await clear_login_protection(hotel_slug=hotel.slug, email=user.email)
     _audit(session, request, admin, AuditAction.PASSWORD_RESET, user, revoked_sessions=revoked)
     return PasswordResetResult(temporary_password=temporary, revoked_sessions=revoked)
+=======
+@router.post("/{staff_id}/deactivate", response_model=StaffOut)
+async def deactivate_staff(
+    staff_id: UUID,
+    request: Request,
+    admin: Annotated[CurrentStaff, Depends(get_current_staff)],
+    session: DbSession,
+    store: Annotated[StaffSessionStore, Depends(get_session_store)],
+) -> StaffUser:
+    if staff_id == admin.staff_user_id:
+        raise Conflict("You cannot deactivate yourself")
+    # Сотрудник другого отеля для RLS не существует → 404, а не 403.
+    user = (
+        await session.execute(select(StaffUser).where(StaffUser.id == staff_id).with_for_update())
+    ).scalar_one_or_none()
+    if user is None:
+        raise NotFound()
+    if user.is_active:
+        user.is_active = False
+        await session.flush()
+        revoked = await store.revoke_all(user.id)
+        audit.record(
+            session, hotel_id=admin.hotel_id, action=AuditAction.DEACTIVATED,
+            actor_type=ActorType.STAFF, actor_staff_id=admin.staff_user_id,
+            entity_type="staff_user", entity_id=user.id, data={"revoked_sessions": revoked},
+            ip_hash=ip_hash(request), user_agent=user_agent(request),
+        )
+    return user
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f

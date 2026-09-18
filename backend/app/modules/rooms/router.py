@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 import asyncio
 from datetime import UTC, datetime
 from typing import Annotated
@@ -35,10 +36,23 @@ Staff = Annotated[CurrentStaff, Depends(get_current_staff)]
 ROOM_ORDER = (Room.floor.asc().nulls_last(), func.length(Room.number), Room.number)
 
 # ── /api/v1/staff/rooms — любой сотрудник ───────────────────────
+=======
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.session import get_session
+from app.modules.rooms.models import Room
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
 router = APIRouter(prefix="/rooms", tags=["staff: rooms"])
 
 
+<<<<<<< HEAD
 @router.get("", response_model=list[RoomOut])
 async def list_rooms(session: DbSession) -> list[Room]:
     # Без WHERE hotel_id: тенант уже задан сессией персонала, остальное делает RLS.
@@ -278,3 +292,18 @@ async def print_qr_plates(
             "X-Skipped-Count": str(len(rooms) - len(targets)),
         },
     )
+=======
+class RoomOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    number: str
+    floor: int | None
+    is_active: bool
+
+
+@router.get("", response_model=list[RoomOut])
+async def list_rooms(session: Annotated[AsyncSession, Depends(get_session)]) -> list[Room]:
+    # Без WHERE hotel_id: тенант уже задан сессией персонала, остальное делает RLS.
+    return list((await session.execute(select(Room).order_by(Room.number))).scalars())
+>>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
