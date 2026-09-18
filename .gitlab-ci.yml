@@ -30,6 +30,7 @@ backend:test:
     POSTGRES_HOST: postgres
     DB_APP_PASSWORD: app_ci
     DB_MIGRATOR_PASSWORD: migrator_ci
+    SECRET_KEY: ci-only-secret-key-not-for-production
     REDIS_URL: redis://redis:6379/0
   before_script:
     - cd backend && pip install -r requirements-dev.txt

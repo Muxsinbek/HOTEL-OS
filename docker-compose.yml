@@ -42,6 +42,9 @@ services:
     environment:
       POSTGRES_HOST: postgres
       REDIS_URL: redis://redis:6379/0
+      # Dev: доверяем X-Forwarded-For от любого источника (порт API открыт только на
+      # 127.0.0.1). В проде — только адреса ingress/reverse proxy, иначе IP подделывается.
+      FORWARDED_ALLOW_IPS: "*"
     ports:
       - "127.0.0.1:8000:8000"
     volumes:

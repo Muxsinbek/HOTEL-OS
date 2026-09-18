@@ -6,7 +6,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, text
+from sqlalchemy import CheckConstraint, create_engine, text
 from sqlalchemy.pool import NullPool
 
 from app.cli.db_bootstrap import bootstrap
@@ -32,6 +32,32 @@ def test_models_match_migrated_schema() -> None:
     finally:
         engine.dispose()
     assert diff == [], f"модели и миграции разошлись: {diff}"
+
+
+def test_check_constraint_names_match_models() -> None:
+    """compare_metadata не сравнивает CHECK-ограничения — сверяем имена отдельно.
+
+    Ловит двойной префикс naming convention (ck_t_ck_t_x), из-за которого
+    DROP CONSTRAINT по имени в будущих миграциях падает.
+    """
+    expected = {
+        (table.name, constraint.name)
+        for table in Base.metadata.tables.values()
+        for constraint in table.constraints
+        if isinstance(constraint, CheckConstraint)
+    }
+    engine = create_engine(settings.migrator_url("psycopg2", TEST_DB), poolclass=NullPool)
+    try:
+        with engine.connect() as conn:
+            actual = set(
+                conn.execute(text("""
+                    SELECT conrelid::regclass::text, conname FROM pg_constraint
+                    WHERE contype = 'c' AND connamespace = 'public'::regnamespace
+                """)).tuples()
+            )
+    finally:
+        engine.dispose()
+    assert actual == expected
 
 
 @pytest.fixture

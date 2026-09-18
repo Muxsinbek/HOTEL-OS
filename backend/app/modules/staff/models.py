@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import CheckConstraint, String, UniqueConstraint, true
+from sqlalchemy import CheckConstraint, SmallInteger, String, UniqueConstraint, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import (
@@ -34,6 +34,9 @@ class StaffUser(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(default=True, server_default=true())
     locale: Mapped[str] = mapped_column(String(2), default="ru", server_default="ru")
     last_login_at: Mapped[datetime | None]
+    # Блокировка входа: N неудач подряд → locked_until. Успешный вход обнуляет.
+    failed_attempts: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
+    locked_until: Mapped[datetime | None]
 
     __table_args__ = (
         UniqueConstraint("hotel_id", "id"),          # цель составных FK
@@ -42,4 +45,5 @@ class StaffUser(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
             "email = lower(email) AND position('@' IN email) > 1", name="email_normalized"
         ),
         CheckConstraint(f"locale IN ({LOCALES_SQL})", name="locale"),
+        CheckConstraint("failed_attempts >= 0", name="failed_attempts_non_negative"),
     )

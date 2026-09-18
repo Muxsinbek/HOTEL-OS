@@ -86,14 +86,14 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name="pk_hotels"),
         sa.UniqueConstraint("slug", name="uq_hotels_slug"),
         sa.CheckConstraint(
-            r"slug ~ '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$'", name="ck_hotels_slug_format"
+            r"slug ~ '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$'", name=op.f("ck_hotels_slug_format")
         ),
-        sa.CheckConstraint(f"default_locale IN ({LOCALES})", name="ck_hotels_default_locale"),
+        sa.CheckConstraint(f"default_locale IN ({LOCALES})", name=op.f("ck_hotels_default_locale")),
         sa.CheckConstraint(
-            "jsonb_typeof(settings) = 'object'", name="ck_hotels_settings_is_object"
+            "jsonb_typeof(settings) = 'object'", name=op.f("ck_hotels_settings_is_object")
         ),
         sa.CheckConstraint(
-            "last_request_number >= 0", name="ck_hotels_last_request_number_non_negative"
+            "last_request_number >= 0", name=op.f("ck_hotels_last_request_number_non_negative")
         ),
     )
 
@@ -112,15 +112,15 @@ def upgrade() -> None:
         _ts("updated_at"),
         sa.PrimaryKeyConstraint("id", name="pk_service_types"),
         sa.UniqueConstraint("code", name="uq_service_types_code"),
-        sa.CheckConstraint("code ~ '^[a-z][a-z0-9_]{1,31}$'", name="ck_service_types_code_format"),
+        sa.CheckConstraint("code ~ '^[a-z][a-z0-9_]{1,31}$'", name=op.f("ck_service_types_code_format")),
         sa.CheckConstraint(
-            "jsonb_typeof(title) = 'object'", name="ck_service_types_title_is_object"
+            "jsonb_typeof(title) = 'object'", name=op.f("ck_service_types_title_is_object")
         ),
         sa.CheckConstraint(
-            "jsonb_typeof(description) = 'object'", name="ck_service_types_description_is_object"
+            "jsonb_typeof(description) = 'object'", name=op.f("ck_service_types_description_is_object")
         ),
         sa.CheckConstraint(
-            "jsonb_typeof(form_schema) = 'object'", name="ck_service_types_form_schema_is_object"
+            "jsonb_typeof(form_schema) = 'object'", name=op.f("ck_service_types_form_schema_is_object")
         ),
     )
 
@@ -144,9 +144,9 @@ def upgrade() -> None:
         sa.UniqueConstraint("hotel_id", "email", name="uq_staff_users_hotel_id_email"),
         sa.CheckConstraint(
             "email = lower(email) AND position('@' IN email) > 1",
-            name="ck_staff_users_email_normalized",
+            name=op.f("ck_staff_users_email_normalized"),
         ),
-        sa.CheckConstraint(f"locale IN ({LOCALES})", name="ck_staff_users_locale"),
+        sa.CheckConstraint(f"locale IN ({LOCALES})", name=op.f("ck_staff_users_locale")),
     )
 
     # ── rooms ───────────────────────────────────────────────────
@@ -163,7 +163,7 @@ def upgrade() -> None:
         _fk_hotel("rooms"),
         sa.UniqueConstraint("hotel_id", "id", name="uq_rooms_hotel_id_id"),
         sa.UniqueConstraint("hotel_id", "number", name="uq_rooms_hotel_id_number"),
-        sa.CheckConstraint("length(number) > 0", name="ck_rooms_number_not_empty"),
+        sa.CheckConstraint("length(number) > 0", name=op.f("ck_rooms_number_not_empty")),
     )
 
     # ── room_tokens ─────────────────────────────────────────────
@@ -181,7 +181,7 @@ def upgrade() -> None:
         sa.UniqueConstraint("hotel_id", "id", name="uq_room_tokens_hotel_id_id"),
         sa.UniqueConstraint("token_hash", name="uq_room_tokens_token_hash"),
         sa.CheckConstraint(
-            "octet_length(token_hash) = 32", name="ck_room_tokens_token_hash_sha256"
+            "octet_length(token_hash) = 32", name=op.f("ck_room_tokens_token_hash_sha256")
         ),
     )
     op.create_index("ix_room_tokens_hotel_id_room_id", "room_tokens", ["hotel_id", "room_id"])
@@ -212,13 +212,13 @@ def upgrade() -> None:
         sa.UniqueConstraint("hotel_id", "id", name="uq_guest_sessions_hotel_id_id"),
         sa.UniqueConstraint("session_hash", name="uq_guest_sessions_session_hash"),
         sa.CheckConstraint(
-            "octet_length(session_hash) = 32", name="ck_guest_sessions_session_hash_sha256"
+            "octet_length(session_hash) = 32", name=op.f("ck_guest_sessions_session_hash_sha256")
         ),
         sa.CheckConstraint(
-            "expires_at > created_at", name="ck_guest_sessions_expires_after_created"
+            "expires_at > created_at", name=op.f("ck_guest_sessions_expires_after_created")
         ),
         sa.CheckConstraint(
-            f"locale IS NULL OR locale IN ({LOCALES})", name="ck_guest_sessions_locale"
+            f"locale IS NULL OR locale IN ({LOCALES})", name=op.f("ck_guest_sessions_locale")
         ),
     )
     op.create_index(
@@ -252,7 +252,7 @@ def upgrade() -> None:
             "hotel_id", "service_type_id", name="uq_hotel_services_hotel_id_service_type_id"
         ),
         sa.CheckConstraint(
-            "jsonb_typeof(settings) = 'object'", name="ck_hotel_services_settings_is_object"
+            "jsonb_typeof(settings) = 'object'", name=op.f("ck_hotel_services_settings_is_object")
         ),
     )
 
@@ -284,14 +284,14 @@ def upgrade() -> None:
         ),
         sa.UniqueConstraint("hotel_id", "id", name="uq_requests_hotel_id_id"),
         sa.UniqueConstraint("hotel_id", "number", name="uq_requests_hotel_id_number"),
-        sa.CheckConstraint("number > 0", name="ck_requests_number_positive"),
+        sa.CheckConstraint("number > 0", name=op.f("ck_requests_number_positive")),
         sa.CheckConstraint(
-            "jsonb_typeof(payload) = 'object'", name="ck_requests_payload_is_object"
+            "jsonb_typeof(payload) = 'object'", name=op.f("ck_requests_payload_is_object")
         ),
-        sa.CheckConstraint(f"locale IN ({LOCALES})", name="ck_requests_locale"),
+        sa.CheckConstraint(f"locale IN ({LOCALES})", name=op.f("ck_requests_locale")),
         sa.CheckConstraint(
             "(status IN ('done', 'cancelled')) = (closed_at IS NOT NULL)",
-            name="ck_requests_closed_at_matches_status",
+            name=op.f("ck_requests_closed_at_matches_status"),
         ),
     )
     # Дашборд ресепшена: активные заявки отеля по времени.
@@ -327,21 +327,21 @@ def upgrade() -> None:
         _fk_tenant("request_events", "actor_staff_id", "staff_users"),
         sa.CheckConstraint(
             "event_type IN ('created', 'status_changed', 'assigned', 'comment')",
-            name="ck_request_events_event_type",
+            name=op.f("ck_request_events_event_type"),
         ),
         sa.CheckConstraint(
             "actor_type IN ('guest', 'staff', 'telegram', 'system')",
-            name="ck_request_events_actor_type",
+            name=op.f("ck_request_events_actor_type"),
         ),
         sa.CheckConstraint(
             "event_type <> 'status_changed' OR to_status IS NOT NULL",
-            name="ck_request_events_status_change_has_to_status",
+            name=op.f("ck_request_events_status_change_has_to_status"),
         ),
         sa.CheckConstraint(
             "actor_type <> 'staff' OR actor_staff_id IS NOT NULL",
-            name="ck_request_events_staff_actor_has_id",
+            name=op.f("ck_request_events_staff_actor_has_id"),
         ),
-        sa.CheckConstraint("jsonb_typeof(data) = 'object'", name="ck_request_events_data_is_object"),
+        sa.CheckConstraint("jsonb_typeof(data) = 'object'", name=op.f("ck_request_events_data_is_object")),
     )
     op.create_index(
         "ix_request_events_hotel_id_request_id_created_at",
@@ -363,7 +363,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name="pk_telegram_chats"),
         _fk_hotel("telegram_chats"),
         sa.UniqueConstraint("chat_id", name="uq_telegram_chats_chat_id"),
-        sa.CheckConstraint(f"locale IN ({LOCALES})", name="ck_telegram_chats_locale"),
+        sa.CheckConstraint(f"locale IN ({LOCALES})", name=op.f("ck_telegram_chats_locale")),
     )
     op.create_index("ix_telegram_chats_hotel_id", "telegram_chats", ["hotel_id"])
 
@@ -386,13 +386,13 @@ def upgrade() -> None:
         _fk_tenant("audit_log", "actor_staff_id", "staff_users"),
         sa.CheckConstraint(
             "actor_type IN ('guest', 'staff', 'telegram', 'system')",
-            name="ck_audit_log_actor_type",
+            name=op.f("ck_audit_log_actor_type"),
         ),
         sa.CheckConstraint(
             "actor_type <> 'staff' OR actor_staff_id IS NOT NULL",
-            name="ck_audit_log_staff_actor_has_id",
+            name=op.f("ck_audit_log_staff_actor_has_id"),
         ),
-        sa.CheckConstraint("jsonb_typeof(data) = 'object'", name="ck_audit_log_data_is_object"),
+        sa.CheckConstraint("jsonb_typeof(data) = 'object'", name=op.f("ck_audit_log_data_is_object")),
     )
     op.create_index("ix_audit_log_hotel_id_created_at", "audit_log", ["hotel_id", "created_at"])
     op.create_index(

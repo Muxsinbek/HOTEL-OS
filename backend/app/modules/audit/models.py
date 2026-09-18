@@ -3,7 +3,6 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index, String, func, text
-from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TenantMixin, UUIDPrimaryKeyMixin
@@ -25,7 +24,7 @@ class AuditLog(UUIDPrimaryKeyMixin, TenantMixin, Base):
     entity_type: Mapped[str | None] = mapped_column(String(32))
     entity_id: Mapped[uuid.UUID | None]
     data: Mapped[dict[str, Any]] = mapped_column(default=dict, server_default=text("'{}'::jsonb"))
-    ip: Mapped[str | None] = mapped_column(INET)
+    ip_hash: Mapped[str | None] = mapped_column(String(64))   # keyed_hash, не сырой IP
     user_agent: Mapped[str | None] = mapped_column(String(512))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 

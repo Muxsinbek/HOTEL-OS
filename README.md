@@ -4,7 +4,8 @@ Digital Concierge для гостиниц. Гость сканирует QR в �
 заявка (такси, трансфер, уборка, ресепшен, проблема в номере) уходит ресепшену в дашборд и в
 Telegram-группу → гость видит статус.
 
-**Состояние:** Phase 1 (скелет) + Phase 2 (база данных: схема, миграции, RLS, seed, тесты изоляции).
+**Состояние:** Phase 1 (скелет) · Phase 2 (БД: схема, миграции, RLS, seed) · Phase 3 (аутентификация
+и авторизация персонала).
 
 ## Запуск
 
@@ -14,6 +15,9 @@ make init        # .env → build → up → роли БД → миграции 
 
 `make init` в конце печатает логины персонала и QR-ссылки всех 10 номеров демо-отеля.
 Показываются они **один раз**: в БД хранится только `sha256(token)`. Чтобы получить новые — `make seed-reset`.
+
+Вход персонала: http://localhost:3000/demo/login — `admin@demo.hotelos.uz` или `reception@demo.hotelos.uz`,
+пароль из `SEED_STAFF_PASSWORD` (в `.env.example` — `demo-password-2026`).
 
 <details>
 <summary>Без make (Windows / PowerShell)</summary>
@@ -31,7 +35,7 @@ docker compose exec api pytest -q
 
 | Сервис | URL |
 |---|---|
-| Web (Next.js) | http://localhost:3000 |
+| Web (Next.js) | http://localhost:3000 · вход персонала `/{slug}/login` |
 | API (Swagger) | http://localhost:8000/docs |
 | Liveness / Readiness | http://localhost:8000/api/v1/healthz · `/readyz` |
 | Metrics | http://localhost:8000/metrics |
@@ -129,7 +133,7 @@ Python-обёртки лежат в `app/db/resolvers.py`. Прочитать т
 | Таблица | Тенант | Заметки |
 |---|:-:|---|
 | `hotels` | ✓ (`id`) | slug, таймзона, язык, `last_request_number` — счётчик «Заявка #42» |
-| `staff_users` | ✓ | email уникален в пределах отеля, роль `staff_role` (hotel_admin, reception), argon2id |
+| `staff_users` | ✓ | email уникален в пределах отеля, роль `staff_role` (hotel_admin, reception), argon2id, `failed_attempts`/`locked_until` |
 | `rooms` | ✓ | |
 | `room_tokens` | ✓ | только `sha256`, не больше одного активного токена на номер (частичный уникальный индекс) |
 | `guest_sessions` | ✓ | только `sha256`, TTL 24 ч, ссылка на выдавший QR (массовый отзыв) |
@@ -138,7 +142,7 @@ Python-обёртки лежат в `app/db/resolvers.py`. Прочитать т
 | `requests` | ✓ | `status request_status`, `payload jsonb`, CHECK `closed_at` ⇔ done/cancelled |
 | `request_events` | ✓ | история; **append-only** (у API нет UPDATE/DELETE) |
 | `telegram_chats` | ✓ | `chat_id` глобально уникален |
-| `audit_log` | ✓ | **append-only** |
+| `audit_log` | ✓ | **append-only**; `ip_hash` (HMAC), не сырой IP |
 
 `hotel_id` стоит первым во всех составных индексах. PK — UUIDv7 (упорядочен по времени, хорошо
 ложится в B-tree). У API нет INSERT/DELETE на `hotels` и UPDATE `slug`/`is_active`: онбординг и
@@ -155,6 +159,147 @@ Python-обёртки лежат в `app/db/resolvers.py`. Прочитать т
 
 Если пропустить шаг 3 или 4, `test_rls_covers_every_tenant_table` упадёт.
 
+## Аутентификация персонала
+
+Только персонал; гостевой вход по QR — отдельная фаза. Никакого JWT: серверные сессии в Redis,
+отзыв мгновенный.
+
+### Как это работает
+
+```
+POST /auth/login {hotel_slug, email, password}
+  → resolve_hotel_by_slug (до тенанта) → tenant_session(отель) → argon2id verify
+  → Redis: staff_session:{sha256(sid)} + staff_sessions:{staff_user_id}
+  → Set-Cookie: hs_session (HttpOnly) + csrf_token
+
+Каждый защищённый запрос (зависимости уровня роутера, строго в этом порядке):
+  get_current_staff  cookie → Redis → сверка с БД (сотрудник и отель активны, роль)
+                     → request.state.tenant = TenantContext(hotel_id)
+  csrf_protect       POST/PUT/PATCH/DELETE: X-CSRF-Token == cookie == HMAC(сессии)
+  staff_rate_limit   120/мин на сессию
+  require_roles(...) для /admin/** — только hotel_admin
+```
+
+Роль берётся **из БД** на каждом запросе, а не из сессии: понижение роли или деактивация
+действуют сразу. Деактивированный сотрудник получает 401 на следующем же запросе, и все его
+сессии удаляются.
+
+### Эндпоинты
+
+| | | Доступ |
+|---|---|---|
+| `POST /api/v1/auth/login` | вход; ставит cookies | публично; 10/мин на IP, 5/мин на (отель, email) |
+| `POST /api/v1/auth/logout` | удалить текущую сессию | сессия + CSRF |
+| `POST /api/v1/auth/logout-all` | удалить все сессии пользователя → `{revoked_sessions}` | сессия + CSRF |
+| `GET  /api/v1/auth/me` | профиль, отель, роль, сроки сессии | сессия |
+| `POST /api/v1/auth/password/change` | новый пароль; остальные сессии удаляются, текущая живёт | сессия + CSRF, 5/15 мин |
+| `GET  /api/v1/staff/rooms` | номера отеля | любая роль |
+| `GET  /api/v1/admin/staff` | сотрудники отеля | `hotel_admin` |
+| `POST /api/v1/admin/staff/{id}/deactivate` | деактивировать + удалить его сессии | `hotel_admin` + CSRF |
+
+Новая ручка под `/api/v1/staff/**` или `/api/v1/admin/**` получает guard автоматически, от роутера.
+Писать проверку в хендлере не нужно:
+
+```python
+@router.get("/requests")
+async def list_requests(session: Annotated[AsyncSession, Depends(get_session)]):
+    ...   # тенант уже установлен, RLS отфильтрует чужое
+
+@router.post("/something", dependencies=[Depends(require_roles("hotel_admin"))])
+```
+
+### Сессии и cookies
+
+| | |
+|---|---|
+| sid | 256 бит, base64url. В Redis, логах и коде после разбора cookie — только `sha256(sid)` |
+| `staff_session:{sha256}` | JSON `{staff_user_id, hotel_id, role, created_at, absolute_expires_at, ip_hash, ua_hash}` |
+| TTL | idle 12 ч (продлевается не чаще раза в минуту), absolute 30 дней |
+| `staff_sessions:{staff_user_id}` | SET сессий пользователя → logout-all, смена пароля, деактивация; протухшие члены вычищаются |
+| `hs_session` | HttpOnly, SameSite=Strict, Path=/, Secure вне `local`, Max-Age = absolute TTL |
+| `csrf_token` | не HttpOnly (фронт читает и шлёт в `X-CSRF-Token`); `/auth/me` восстанавливает его |
+
+**CSRF — signed double submit.** Токен = `HMAC(SECRET_KEY, sha256(sid))`. Наивный double submit
+(«заголовок равен cookie») обходится подброшенной cookie с соседнего поддомена. Здесь подбросить
+можно только токен своей сессии, к чужой он не подойдёт. Логин CSRF-токена не требует: сессии
+ещё нет, тело — только JSON (простая HTML-форма его не отправит), CORS разрешает один origin.
+
+### Перебор и user enumeration
+
+- Неверный пароль, несуществующий email, неактивный сотрудник, неактивный или несуществующий
+  отель — **один и тот же** ответ `401 invalid_credentials`. Во всех случаях выполняется ровно
+  одна проверка argon2: настоящая или против dummy-хеша.
+- 5 неудач подряд → `401 account_locked` на 15 минут. Пароль в это время не проверяется вовсе.
+  Успешный вход обнуляет счётчик.
+- Для несуществующих аккаунтов блокировка **имитируется** в Redis (`login_shadow:*`). Иначе
+  `account_locked` на пятой попытке выдавал бы, что email существует.
+- argon2id `t=3, m=64 MiB, p=4` выполняется в пуле потоков: event loop не блокируется. Одновременно
+  не больше `ARGON2_MAX_CONCURRENCY` вызовов (память), и всегда вне транзакции БД (пул соединений).
+  Хеш со старыми параметрами пересчитывается при успешном входе.
+- IP, User-Agent и email в Redis и аудите — это `HMAC(SECRET_KEY, …)`. Голый sha256 от IPv4
+  обратим перебором за минуты.
+
+### Пароли
+
+Минимум 10 символов, максимум 128. Спецсимволы не требуются (NIST SP 800-63B). Запрещены: пароли из
+`app/core/password_denylist.txt` (без учёта регистра), email или его локальная часть, текущий пароль.
+Denylist: ~9 100 паролей длиной от 10 символов из NCSC top-100k (выборка Have I Been Pwned,
+через SecLists, MIT) плюс контекстные (раскладки, `tashkent2026`, `reception123`…).
+
+### Ошибки
+
+Всегда `{"error": {"code", "message", "details"}}`:
+
+| HTTP | code |
+|---|---|
+| 401 | `invalid_credentials`, `account_locked` (+ `Retry-After`), `not_authenticated` (+ удаление cookies) |
+| 400 | `invalid_credentials` — неверный текущий пароль при смене (сессия при этом валидна) |
+| 403 | `csrf_failed`, `forbidden` |
+| 404 / 409 | `not_found`, `conflict` |
+| 422 | `validation_error` (без эха присланных значений — там бывают пароли), `weak_password` (`details.reasons`) |
+| 429 | `rate_limited` (+ `Retry-After`) |
+| 500 | `internal_error` |
+
+### Аудит
+
+`audit_log`: `staff.login.success`, `staff.login.failed` (`reason`: `bad_password`, `unknown_email`,
+`inactive_user`, `locked`), `staff.locked`, `staff.logout`, `staff.logout_all`,
+`staff.password_changed`, `staff.deactivated`. Email — маска и HMAC, IP — `ip_hash`. Попытки входа в
+несуществующий или неактивный отель в аудит не попадают (писать некуда), только в лог.
+
+### Фронтенд и прокси
+
+Браузер ходит в API через тот же origin: Next.js проксирует `/api/*` → API (`next.config.mjs`).
+Поэтому cookies first-party, `csrf_token` читается из JS, CORS не нужен. Страницы:
+`/{slug}/login` и `/{slug}/app` (серверная проверка через `/auth/me`, редирект на логин при 401).
+
+**Прод:** `/api` должен идти с reverse proxy **прямо в API**, не через Next: rewrite Next не
+передаёт `X-Forwarded-For`, и все клиенты попали бы в один per-IP лимит. У API задать
+`FORWARDED_ALLOW_IPS` = адреса прокси (в dev стоит `*`, порт API открыт только на 127.0.0.1).
+
+### Проверка руками
+
+```bash
+curl -c jar -X POST localhost:8000/api/v1/auth/login -H 'Content-Type: application/json' \
+  -d '{"hotel_slug":"demo","email":"reception@demo.hotelos.uz","password":"demo-password-2026"}'
+curl -b jar localhost:8000/api/v1/auth/me                      # 200: профиль + отель demo
+curl -b jar localhost:8000/api/v1/admin/staff                  # 403 forbidden (reception)
+curl -b jar -X POST localhost:8000/api/v1/auth/logout          # 403 csrf_failed
+curl -b jar -X POST localhost:8000/api/v1/auth/logout \
+  -H "X-CSRF-Token: $(awk '$6=="csrf_token"{print $7}' jar)"   # 204
+curl -b jar localhost:8000/api/v1/auth/me                      # 401 not_authenticated
+```
+
+### Переменные окружения
+
+| | |
+|---|---|
+| `SECRET_KEY` | **обязателен**; HMAC для CSRF и хешей IP/UA/email. Вне `local` — случайный, ≥ 32 символов |
+| `SESSION_IDLE_TTL_SECONDS` / `SESSION_ABSOLUTE_TTL_SECONDS` | 43200 / 2592000 |
+| `ARGON2_TIME_COST` / `ARGON2_MEMORY_COST_KIB` / `ARGON2_PARALLELISM` | 3 / 65536 / 4 |
+| `ARGON2_MAX_CONCURRENCY` | 4 — одновременных хеширований на процесс (×64 MiB RAM) |
+| `LOGIN_MAX_FAILED_ATTEMPTS` / `LOGIN_LOCK_SECONDS` | 5 / 900 |
+
 ## Тесты
 
 `make test`: БД `hotelos_test` в том же кластере пересоздаётся на каждый прогон
@@ -168,25 +313,49 @@ Python-обёртки лежат в `app/db/resolvers.py`. Прочитать т
   с `hotel_id` включены RLS + FORCE + политика, у `hotelos_app` нет обходных путей.
 - **ORM/FastAPI** (`test_tenant_session.py`): `select(Model)` без фильтра, `session.get` чужого id,
   commit посреди запроса, конкурентные тенанты, откат при исключении и `HTTPException`, 401 без тенанта.
-- **Резолверы**, **миграции** (модели = схема, `downgrade base` начисто), **seed**, **health**.
+- **Аутентификация** (`test_auth_*.py`, тоже ролью `hotelos_app`, запросы через ASGI-приложение):
+  - cookie и тенант в `/me`;
+  - пять видов неудачного входа дают байт-в-байт одинаковый ответ и время в пределах ×1.5;
+  - блокировка и её истечение, имитация блокировки для несуществующих email, пересчёт хеша;
+  - logout / logout-all / деактивация / смена пароля;
+  - idle- и absolute-TTL;
+  - CSRF, включая чужой токен и подброшенную cookie;
+  - все три rate limit;
+  - роли: роль из БД, reception → 403 на `/admin`;
+  - все GET-ручки персонала отеля A не содержат ни одного идентификатора отеля B;
+  - сырого sid нет ни в Redis, ни в логах.
+- **Резолверы**, **миграции** (модели = схема, имена CHECK-ограничений, `downgrade base` начисто),
+  **seed**, **health**.
+
+Redis в тестах — отдельная логическая БД 15, очищается перед каждым тестом.
 
 ## Структура
 
 ```
 backend/
   app/
-    core/        config, tenancy (TenantContext), security (токены, argon2id), ids (uuid7)
+    core/        config, tenancy (TenantContext), security (токены, HMAC, argon2id),
+                 password_policy (+ denylist), rate_limit, errors, logging, request_meta, ids
     db/          base (Base, миксины), session (engine, tenant_session, get_session),
                  resolvers, models (реестр моделей)
-    modules/     hotels, staff, rooms, guests, catalog, requests, telegram, audit
+    modules/
+      auth/      router, service (вход, смена пароля), sessions (Redis), dependencies
+                 (get_current_staff, csrf_protect, require_roles, STAFF_GUARD), cookies, schemas
+      staff/     модель + /admin/staff        rooms/   модель + /staff/rooms
+      audit/     модель + record()            hotels, guests, catalog, requests, telegram
     cli/         db_bootstrap, seed
-    api/v1/      health, router
-  migrations/    0001 схема · 0002 RLS, гранты, резолверы
+    api/v1/      health, router (сборка /auth, /staff, /admin)
+  migrations/    0001 схема · 0002 RLS, гранты, резолверы · 0003 блокировка входа, audit ip_hash
   tests/
-frontend/        Next.js — статус-страница (Phase 1)
+frontend/
+  app/[slug]/login   форма входа          app/[slug]/app   защищённая страница
+  lib/api.ts         браузер: fetch + credentials + X-CSRF-Token
+  lib/api-server.ts  Server Components: проброс cookie в API
 ```
 
 ## Дальше
 
-**Phase 3 — аутентификация персонала:** логин по `slug` + email + пароль, серверные сессии в Redis,
-HttpOnly cookies, RBAC (hotel_admin / reception), установка `request.state.tenant`.
+**Phase 4 — заявки для персонала (предложение, ждёт подтверждения):** API списка заявок и смены
+статусов (`requests` + `request_events`, переходы new → accepted → in_progress → done/cancelled),
+real-time дашборд ресепшена через SSE + Redis Pub/Sub (`hotel:{id}:events`), управление персоналом
+для `hotel_admin` (создание, роли, снятие блокировки входа).

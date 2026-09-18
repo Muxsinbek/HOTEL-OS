@@ -6,20 +6,30 @@
 """
 
 import os
+from urllib.parse import urlsplit, urlunsplit
 
 TEST_DB = os.environ.get("TEST_POSTGRES_DB", "hotelos_test")
 if not TEST_DB.endswith("_test"):
     raise RuntimeError(f"TEST_POSTGRES_DB={TEST_DB!r}: имя тестовой БД — только *_test")
+TEST_REDIS_DB = 15
+
 # До импорта app: Settings кешируются при первом импорте.
 os.environ["POSTGRES_DB"] = TEST_DB
+# Отдельная логическая БД Redis: тесты очищают её целиком перед каждым тестом.
+os.environ["REDIS_URL"] = urlunsplit(
+    urlsplit(os.environ.get("REDIS_URL", "redis://redis:6379/0"))._replace(path=f"/{TEST_REDIS_DB}")
+)
+os.environ.setdefault("SECRET_KEY", "test-only-secret-key-not-for-production-use")
 
-from collections.abc import AsyncIterator  # noqa: E402
+from collections.abc import AsyncIterator, Awaitable, Callable  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
 from dataclasses import dataclass, field  # noqa: E402
 from datetime import UTC, datetime, timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
-from uuid import UUID  # noqa: E402
+from typing import Any  # noqa: E402
+from uuid import UUID, uuid4  # noqa: E402
 
+import httpx  # noqa: E402
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
 from alembic import command  # noqa: E402
@@ -53,7 +63,9 @@ from app.db.models import (  # noqa: E402
     StaffUser,
     TelegramChat,
 )
+from app.db.redis import redis as app_redis  # noqa: E402
 from app.db.session import SharedDatabaseRouter, tenant_session  # noqa: E402
+from app.main import app  # noqa: E402
 from app.modules.requests.models import ActorType, RequestEventType  # noqa: E402
 from app.modules.staff.models import StaffRole  # noqa: E402
 
@@ -264,3 +276,108 @@ async def tenants(migrator_engine: AsyncEngine, catalog: dict[str, UUID]) -> Ten
             migrator_engine, catalog, "charlie", -1003, is_active=False
         ),
     )
+
+
+# ── Аутентификация персонала (Phase 3) ──────────────────────────
+
+DEFAULT_PASSWORD = "correct-horse-battery-staple"
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def clean_redis() -> AsyncIterator[None]:
+    """Сессии, rate limit и теневые блокировки не переживают тест."""
+    await app_redis.flushdb()
+    yield
+
+
+@dataclass(frozen=True)
+class StaffAccount:
+    id: UUID
+    hotel: TenantData
+    email: str
+    password: str
+    role: StaffRole
+
+    @property
+    def slug(self) -> str:
+        return self.hotel.slug
+
+
+MakeStaff = Callable[..., Awaitable[StaffAccount]]
+
+
+@pytest.fixture
+def make_staff(migrator_engine: AsyncEngine) -> MakeStaff:
+    """Новый сотрудник с уникальным email: auth-тесты меняют счётчики, пароли и
+    статусы — общие фикстуры для этого не годятся."""
+
+    async def _make(
+        hotel: TenantData,
+        *,
+        role: StaffRole = StaffRole.RECEPTION,
+        password: str = DEFAULT_PASSWORD,
+        is_active: bool = True,
+        password_hash: str | None = None,
+    ) -> StaffAccount:
+        email = f"{role.value}-{uuid4().hex[:10]}@{hotel.slug}.test"
+        user = StaffUser(
+            hotel_id=hotel.hotel_id,
+            email=email,
+            full_name=f"Test {role.value}",
+            role=role,
+            password_hash=password_hash or hash_password(password),
+            is_active=is_active,
+        )
+        router = SharedDatabaseRouter(migrator_engine)
+        async with tenant_session(TenantContext(hotel.hotel_id), router) as s:
+            s.add(user)
+            await s.flush()
+        return StaffAccount(user.id, hotel, email, password, role)
+
+    return _make
+
+
+async def db_execute(
+    engine: AsyncEngine, hotel_id: UUID, sql: str, params: dict[str, Any] | None = None
+) -> list[Any]:
+    """SQL мигратором в контексте отеля (FORCE RLS действует и на него)."""
+    async with tenant_session(TenantContext(hotel_id), SharedDatabaseRouter(engine)) as s:
+        result = await s.execute(text(sql), params or {})
+        return list(result.all()) if result.returns_rows else []
+
+
+@asynccontextmanager
+async def api_client(ip: str = "10.0.0.1") -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=app, client=(ip, 51000))
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        yield client
+
+
+@pytest_asyncio.fixture
+async def client() -> AsyncIterator[httpx.AsyncClient]:
+    async with api_client() as c:
+        yield c
+
+
+async def login(
+    client: httpx.AsyncClient, slug: str, email: str, password: str
+) -> httpx.Response:
+    return await client.post(
+        "/api/v1/auth/login", json={"hotel_slug": slug, "email": email, "password": password}
+    )
+
+
+async def login_as(client: httpx.AsyncClient, account: StaffAccount) -> httpx.Response:
+    response = await login(client, account.slug, account.email, account.password)
+    assert response.status_code == 200, response.text
+    return response
+
+
+def csrf(client: httpx.AsyncClient) -> dict[str, str]:
+    return {"X-CSRF-Token": client.cookies["csrf_token"]}
+
+
+async def clear_rate_limits() -> None:
+    keys = [key async for key in app_redis.scan_iter(match="rl:*")]
+    if keys:
+        await app_redis.delete(*keys)
