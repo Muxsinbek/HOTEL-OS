@@ -12,7 +12,7 @@ backend:lint:
   before_script:
     - pip install ruff==0.8.4
   script:
-    - cd backend && ruff check app tests
+    - cd backend && ruff check app tests migrations
 
 backend:test:
   stage: test
@@ -23,13 +23,15 @@ backend:test:
     - name: redis:7-alpine
       alias: redis
   variables:
+    # Суперпользователь сервиса postgres: conftest создаёт роли и тестовую БД.
     POSTGRES_DB: hotelos
-    POSTGRES_USER: hotelos
-    POSTGRES_PASSWORD: hotelos
+    POSTGRES_USER: postgres
+    POSTGRES_PASSWORD: postgres_ci
     POSTGRES_HOST: postgres
+    DB_APP_PASSWORD: app_ci
+    DB_MIGRATOR_PASSWORD: migrator_ci
     REDIS_URL: redis://redis:6379/0
   before_script:
-    - apt-get update && apt-get install -y --no-install-recommends build-essential libpq-dev
     - cd backend && pip install -r requirements-dev.txt
   script:
     - pytest -q

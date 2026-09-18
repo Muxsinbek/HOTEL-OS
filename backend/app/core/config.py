@@ -1,10 +1,15 @@
 from functools import lru_cache
+from typing import Literal
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
+
+Driver = Literal["asyncpg", "psycopg2"]
 
 
 class Settings(BaseSettings):
-    """Вся конфигурация — из окружения (12-factor). Никаких значений в коде."""
+    """Вся конфигурация — из окружения (12-factor). Никаких секретов в коде."""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -13,33 +18,65 @@ class Settings(BaseSettings):
     environment: str = "local"          # local | staging | production
     debug: bool = True
 
-    # Postgres
+    # ── PostgreSQL ──────────────────────────────────────────────
     postgres_host: str = "postgres"
     postgres_port: int = 5432
     postgres_db: str = "hotelos"
-    postgres_user: str = "hotelos"
-    postgres_password: str  # обязателен: пароля по умолчанию в коде быть не должно
 
-    # Redis
+    # Рантайм приложения. Роль БЕЗ SUPERUSER/BYPASSRLS — подчиняется RLS.
+    db_app_user: str = "hotelos_app"
+    db_app_password: SecretStr  # обязателен: пароля по умолчанию в коде быть не должно
+    db_pool_size: int = 10
+    db_max_overflow: int = 10
+
+    # Миграции и seed. Владелец таблиц. Нужен только alembic/seed, не API.
+    db_migrator_user: str = "hotelos_migrator"
+    db_migrator_password: SecretStr | None = None
+
+    # Суперпользователь кластера — только bootstrap ролей и тестовые БД.
+    # В проде этих переменных у API-контейнера быть не должно.
+    postgres_user: str | None = None
+    postgres_password: SecretStr | None = None
+
+    # ── Redis ───────────────────────────────────────────────────
     redis_url: str = "redis://redis:6379/0"
 
-    # CORS / фронтенд
+    # ── Фронтенд ────────────────────────────────────────────────
     frontend_origin: str = "http://localhost:3000"
+    guest_app_url: str = "http://localhost:3000"   # база для QR-ссылок: {guest_app_url}/g/{token}
 
-    @property
-    def database_url(self) -> str:
-        return (
-            f"postgresql+asyncpg://{self.postgres_user}:{self.postgres_password}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+    # ── Seed (только local/dev) ─────────────────────────────────
+    seed_staff_password: SecretStr | None = None
+
+    def _url(
+        self, user: str, password: SecretStr | None, driver: Driver, database: str | None
+    ) -> URL:
+        return URL.create(
+            drivername=f"postgresql+{driver}",
+            username=user,
+            password=password.get_secret_value() if password else None,
+            host=self.postgres_host,
+            port=self.postgres_port,
+            database=database or self.postgres_db,
         )
 
     @property
-    def alembic_url(self) -> str:
-        # Alembic ходит синхронным драйвером
-        return (
-            f"postgresql+psycopg2://{self.postgres_user}:{self.postgres_password}"
-            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
-        )
+    def database_url(self) -> URL:
+        """Рантайм API (asyncpg, роль hotelos_app)."""
+        return self._url(self.db_app_user, self.db_app_password, "asyncpg", None)
+
+    def migrator_url(self, driver: Driver = "psycopg2", database: str | None = None) -> URL:
+        if self.db_migrator_password is None:
+            raise RuntimeError("DB_MIGRATOR_PASSWORD не задан — он нужен для миграций и seed")
+        return self._url(self.db_migrator_user, self.db_migrator_password, driver, database)
+
+    def admin_url(self, database: str = "postgres") -> URL:
+        if not self.postgres_user or self.postgres_password is None:
+            raise RuntimeError(
+                "POSTGRES_USER/POSTGRES_PASSWORD не заданы — они нужны только для "
+                "bootstrap ролей и тестовой БД"
+            )
+        return self._url(self.postgres_user, self.postgres_password, "psycopg2", database)
 
 
 @lru_cache

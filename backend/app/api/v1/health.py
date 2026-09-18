@@ -10,6 +10,10 @@ from app.db.session import SessionFactory
 router = APIRouter(tags=["health"])
 STARTED_AT = time.monotonic()
 
+_ROLE_BYPASSES_RLS = text(
+    "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user"
+)
+
 
 @router.get("/healthz")
 async def healthz() -> dict:
@@ -30,8 +34,10 @@ async def readyz(response: Response) -> dict:
 
     try:
         async with SessionFactory() as session:
-            await session.execute(text("SELECT 1"))
-        checks["postgres"] = "ok"
+            bypasses_rls = (await session.execute(_ROLE_BYPASSES_RLS)).scalar_one()
+        # Под суперпользователем/BYPASSRLS изоляция тенантов молча отключается.
+        # Такой инстанс не должен получать трафик.
+        checks["postgres"] = "error: db role bypasses RLS" if bypasses_rls else "ok"
     except Exception as exc:  # noqa: BLE001
         checks["postgres"] = f"error: {type(exc).__name__}"
 

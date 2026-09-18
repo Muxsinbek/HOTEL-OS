@@ -11,3 +11,4 @@ argon2-cffi==23.1.0
 python-multipart==0.0.20
 structlog==24.4.0
 prometheus-fastapi-instrumentator==7.0.2
+jsonschema==4.23.0
