@@ -4,23 +4,14 @@
 - неверный пароль / нет такого email / сотрудник неактивен / отель неактивен или не
   существует → один и тот же ответ (invalid_credentials) и одна и та же работа
   (ровно одна проверка argon2 — настоящая или против dummy-хеша);
-<<<<<<< HEAD
 - защита от перебора (throttle.py): задержка по паре (аккаунт, IP) и блокировка только
   при распределённой атаке — одинаково для существующих и несуществующих аккаунтов;
 - hotel_admin строже: 5 неудач подряд → блокировка 15 минут (счётчик в БД);
-=======
-- блокировка после N неудач подряд выглядит одинаково и для несуществующих
-  аккаунтов («теневая» блокировка в Redis) — иначе account_locked выдавал бы,
-  какие email существуют;
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 - argon2 выполняется ВНЕ транзакций БД: соединение из пула не держится ~30 мс
   на CPU-работу, волна логинов не выедает пул у остального API.
 """
 
-<<<<<<< HEAD
 import asyncio
-=======
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 import math
 from dataclasses import dataclass
 from datetime import timedelta
@@ -28,11 +19,7 @@ from typing import NoReturn
 from uuid import UUID
 
 import structlog
-<<<<<<< HEAD
 from sqlalchemy import and_, case, func, or_, select, update
-=======
-from sqlalchemy import case, func, or_, select, update
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -47,15 +34,10 @@ from app.core.security import (
     verify_password_async,
 )
 from app.core.tenancy import TenantContext
-<<<<<<< HEAD
-=======
-from app.db.redis import redis
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 from app.db.resolvers import resolve_hotel_by_slug
 from app.db.session import SessionFactory, tenant_session
 from app.modules.audit import service as audit
 from app.modules.audit.service import AuditAction
-<<<<<<< HEAD
 from app.modules.auth import throttle
 from app.modules.auth.sessions import StaffSessionRecord, StaffSessionStore
 from app.modules.requests.models import ActorType
@@ -70,14 +52,6 @@ _sleep = asyncio.sleep
 # информационный, блокировки по нему нет.
 _FAILED_ATTEMPTS_CAP = 1000
 
-=======
-from app.modules.auth.sessions import StaffSessionRecord, StaffSessionStore
-from app.modules.requests.models import ActorType
-from app.modules.staff.models import StaffUser
-
-log = structlog.get_logger(__name__)
-
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
 class CurrentPasswordInvalid(InvalidCredentials):
     # 400, а не 401: сессия валидна, фронт не должен воспринимать это как «разлогинен».
@@ -98,7 +72,6 @@ class LoginSuccess:
     record: StaffSessionRecord
 
 
-<<<<<<< HEAD
 @dataclass(frozen=True, slots=True)
 class _Attempt:
     hotel_slug: str
@@ -108,8 +81,6 @@ class _Attempt:
     account: str          # throttle.account_key(slug, email)
 
 
-=======
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 def _locked(retry_after: int) -> AccountLocked:
     retry_after = max(1, retry_after)
     return AccountLocked(
@@ -117,35 +88,6 @@ def _locked(retry_after: int) -> AccountLocked:
     )
 
 
-<<<<<<< HEAD
-=======
-# ── Теневая блокировка для несуществующих аккаунтов (Redis) ─────
-
-_SHADOW_KEY = "login_shadow:{}"
-_SHADOW_TTL = 7 * 24 * 3600
-_SHADOW_CHECK = redis.register_script("""
-local locked_until = tonumber(redis.call('HGET', KEYS[1], 'locked_until') or '0')
-local now = tonumber(redis.call('TIME')[1])
-if locked_until > now then return locked_until - now end
-return 0
-""")
-_SHADOW_FAIL = redis.register_script("""
-local failed = redis.call('HINCRBY', KEYS[1], 'failed', 1)
-redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3]))
-if failed >= tonumber(ARGV[1]) then
-    local now = tonumber(redis.call('TIME')[1])
-    redis.call('HSET', KEYS[1], 'failed', 0, 'locked_until', now + tonumber(ARGV[2]))
-    return tonumber(ARGV[2])
-end
-return 0
-""")
-
-
-def _shadow_key(hotel_slug: str, email: str) -> str:
-    return _SHADOW_KEY.format(keyed_hash(f"{hotel_slug}\n{email}", purpose="login_shadow"))
-
-
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 # ── Вход ────────────────────────────────────────────────────────
 
 
@@ -157,7 +99,6 @@ async def login(
     meta: ClientMeta,
     store: StaffSessionStore,
 ) -> LoginSuccess:
-<<<<<<< HEAD
     attempt = _Attempt(
         hotel_slug, email, password, meta, throttle.account_key(hotel_slug, email)
     )
@@ -173,15 +114,6 @@ async def login(
         hotel_id = await resolve_hotel_by_slug(session, hotel_slug)
     if hotel_id is None:
         await _fail_without_account(attempt, hotel_id=None, reason="unknown_hotel")
-=======
-    async with SessionFactory() as session:
-        hotel_id = await resolve_hotel_by_slug(session, hotel_slug)
-    if hotel_id is None:
-        await _fail_without_account(
-            hotel_slug=hotel_slug, email=email, password=password, hotel_id=None,
-            reason="unknown_hotel", meta=meta,
-        )
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
     tenant = TenantContext(hotel_id)
     async with tenant_session(tenant) as session:
@@ -198,35 +130,19 @@ async def login(
             )
         ).one_or_none()
     if account is None:
-<<<<<<< HEAD
         await _fail_without_account(attempt, hotel_id=hotel_id, reason="unknown_email")
-=======
-        await _fail_without_account(
-            hotel_slug=hotel_slug, email=email, password=password, hotel_id=hotel_id,
-            reason="unknown_email", meta=meta,
-        )
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
     if account.locked:
         # Во время блокировки пароль не проверяем вовсе — ни правильный, ни нет.
         async with tenant_session(tenant) as session:
-<<<<<<< HEAD
             _audit_failure(session, hotel_id, account.id, "locked", attempt)
         _log_failure("locked", attempt, locked=True)
-=======
-            _audit_failure(session, hotel_id, account.id, "locked", email, meta)
-        _log_failure("locked", hotel_slug, email)
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
         raise _locked(math.ceil(float(account.lock_left)))
 
     password_ok = await verify_password_async(account.password_hash, password)
     if not (password_ok and account.is_active):
         reason = "bad_password" if not password_ok else "inactive_user"
-<<<<<<< HEAD
         await _register_failure(tenant, account.id, StaffRole(account.role), reason, attempt)
-=======
-        await _register_failure(tenant, account.id, reason, hotel_slug, email, meta)
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
     new_hash = None
     if password_needs_rehash(account.password_hash):
@@ -258,10 +174,7 @@ async def login(
             ip_hash=meta.ip_hash, user_agent=meta.user_agent,
         )
 
-<<<<<<< HEAD
     await throttle.reset_delay(attempt.account, meta.ip_hash)
-=======
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
     sid, record = await store.create(
         staff_user_id=account.id, hotel_id=hotel_id, role=str(role),
         ip_hash=meta.ip_hash, ua_hash=meta.ua_hash,
@@ -275,7 +188,6 @@ async def login(
 
 
 async def _register_failure(
-<<<<<<< HEAD
     tenant: TenantContext, staff_id: UUID, role: StaffRole, reason: str, attempt: _Attempt
 ) -> NoReturn:
     """Неудача существующего аккаунта: счётчик в БД + общая защита от перебора.
@@ -289,13 +201,6 @@ async def _register_failure(
         StaffUser.failed_attempts + 1 >= settings.login_admin_max_failed_attempts,
     )
     lock = or_(admin_limit, attack)
-=======
-    tenant: TenantContext, staff_id: UUID, reason: str, hotel_slug: str, email: str,
-    meta: ClientMeta,
-) -> NoReturn:
-    """Атомарно +1 к счётчику; на N-й неудаче — блокировка и обнуление счётчика."""
-    reached = StaffUser.failed_attempts + 1 >= settings.login_max_failed_attempts
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
     lock_for = timedelta(seconds=settings.login_lock_seconds)
     async with tenant_session(tenant) as session:
         failed_after = (
@@ -303,36 +208,23 @@ async def _register_failure(
                 update(StaffUser)
                 .where(StaffUser.id == staff_id)
                 .values(
-<<<<<<< HEAD
                     failed_attempts=case(
                         (admin_limit, 0),
                         else_=func.least(StaffUser.failed_attempts + 1, _FAILED_ATTEMPTS_CAP),
                     ),
                     locked_until=case((lock, func.now() + lock_for), else_=StaffUser.locked_until),
-=======
-                    failed_attempts=case((reached, 0), else_=StaffUser.failed_attempts + 1),
-                    locked_until=case(
-                        (reached, func.now() + lock_for), else_=StaffUser.locked_until
-                    ),
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
                 )
                 .returning(StaffUser.failed_attempts)
                 .execution_options(synchronize_session=False)
             )
         ).scalar_one()
-<<<<<<< HEAD
         admin_locked = role is StaffRole.HOTEL_ADMIN and failed_after == 0
         just_locked = attack or admin_locked
         _audit_failure(session, tenant.hotel_id, staff_id, reason, attempt)
-=======
-        just_locked = failed_after == 0
-        _audit_failure(session, tenant.hotel_id, staff_id, reason, email, meta)
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
         if just_locked:
             audit.record(
                 session, hotel_id=tenant.hotel_id, action=AuditAction.LOCKED,
                 actor_type=ActorType.SYSTEM, entity_type="staff_user", entity_id=staff_id,
-<<<<<<< HEAD
                 data={
                     "reason": "admin_failed_attempts" if admin_locked else "distributed_attack",
                     "lock_seconds": settings.login_lock_seconds,
@@ -340,19 +232,12 @@ async def _register_failure(
                 ip_hash=attempt.meta.ip_hash, user_agent=attempt.meta.user_agent,
             )
     _log_failure(reason, attempt, locked=just_locked)
-=======
-                data={"lock_seconds": settings.login_lock_seconds},
-                ip_hash=meta.ip_hash, user_agent=meta.user_agent,
-            )
-    _log_failure(reason, hotel_slug, email, locked=just_locked)
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
     if just_locked:
         raise _locked(settings.login_lock_seconds)
     raise InvalidCredentials()
 
 
 async def _fail_without_account(
-<<<<<<< HEAD
     attempt: _Attempt, *, hotel_id: UUID | None, reason: str
 ) -> NoReturn:
     """Ветка «аккаунта нет»: та же работа и те же ответы, что у reception-аккаунта."""
@@ -370,41 +255,12 @@ async def _fail_without_account(
             _audit_failure(session, hotel_id, None, reason, attempt)
     _log_failure(reason, attempt, locked=retry_after > 0)
     if retry_after:
-=======
-    *, hotel_slug: str, email: str, password: str, hotel_id: UUID | None, reason: str,
-    meta: ClientMeta,
-) -> NoReturn:
-    """Ветка «аккаунта нет»: та же работа и те же ответы, что у настоящего аккаунта."""
-    key = _shadow_key(hotel_slug, email)
-    retry_after = int(await _SHADOW_CHECK(keys=[key]))
-    if retry_after == 0:
-        await verify_dummy_password(password)
-        retry_after = int(
-            await _SHADOW_FAIL(
-                keys=[key],
-                args=[settings.login_max_failed_attempts, settings.login_lock_seconds, _SHADOW_TTL],
-            )
-        )
-    else:
-        reason = "locked"
-
-    if hotel_id is not None:   # для неизвестного/неактивного отеля писать аудит некуда
-        async with tenant_session(TenantContext(hotel_id)) as session:
-            _audit_failure(session, hotel_id, None, reason, email, meta)
-    _log_failure(reason, hotel_slug, email, locked=retry_after > 0)
-    if retry_after > 0:
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
         raise _locked(retry_after)
     raise InvalidCredentials()
 
 
 def _audit_failure(
-<<<<<<< HEAD
     session: AsyncSession, hotel_id: UUID, staff_id: UUID | None, reason: str, attempt: _Attempt
-=======
-    session: AsyncSession, hotel_id: UUID, staff_id: UUID | None, reason: str, email: str,
-    meta: ClientMeta,
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 ) -> None:
     audit.record(
         session, hotel_id=hotel_id, action=AuditAction.LOGIN_FAILED,
@@ -412,7 +268,6 @@ def _audit_failure(
         entity_type="staff_user" if staff_id else None, entity_id=staff_id,
         data={
             "reason": reason,
-<<<<<<< HEAD
             "email": mask_email(attempt.email),
             "email_hash": keyed_hash(attempt.email, purpose="email"),
         },
@@ -440,22 +295,6 @@ async def clear_login_protection(*, hotel_slug: str, email: str) -> None:
     await throttle.clear(throttle.account_key(hotel_slug, email))
 
 
-=======
-            "email": mask_email(email),
-            "email_hash": keyed_hash(email, purpose="email"),
-        },
-        ip_hash=meta.ip_hash, user_agent=meta.user_agent,
-    )
-
-
-def _log_failure(reason: str, hotel_slug: str, email: str, *, locked: bool = False) -> None:
-    log.info(
-        "auth.login.failed",
-        reason=reason, hotel_slug=hotel_slug, email=mask_email(email), locked=locked,
-    )
-
-
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 # ── Смена пароля ────────────────────────────────────────────────
 
 
@@ -501,7 +340,3 @@ async def change_password(
         "auth.password_changed", staff_user_id=str(staff_user_id), revoked_sessions=revoked
     )
     return revoked
-<<<<<<< HEAD
-=======
-
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f

@@ -1,8 +1,5 @@
 """CSRF, rate limiting, роли и межтенантная изоляция на уровне HTTP."""
-<<<<<<< HEAD
 import re
-=======
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
 import pytest
 from fastapi.routing import APIRoute
@@ -279,7 +276,6 @@ async def test_staff_of_hotel_a_never_sees_hotel_b(
     async with api_client() as client:   # свои креды со slug чужого отеля
         response = await login(client, "bravo", admin_a.email, admin_a.password)
         assert response.status_code == 401
-<<<<<<< HEAD
 
 
 async def test_reception_is_forbidden_on_every_admin_route(
@@ -299,5 +295,3 @@ async def test_reception_is_forbidden_on_every_admin_route(
                 response = await client.request(method, path, json=body, headers=csrf(client))
                 assert response.status_code == 403, (method, path, response.text)
                 assert response.json()["error"]["code"] == "forbidden"
-=======
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f

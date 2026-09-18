@@ -3,11 +3,8 @@ from fastapi import APIRouter, Depends
 from app.api.v1 import health
 from app.modules.auth.dependencies import STAFF_GUARD, require_roles
 from app.modules.auth.router import router as auth_router
-<<<<<<< HEAD
 from app.modules.catalog.router import admin_router as services_admin_router
 from app.modules.rooms.router import admin_router as rooms_admin_router
-=======
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 from app.modules.rooms.router import router as rooms_router
 from app.modules.staff.router import router as staff_admin_router
 
@@ -28,11 +25,8 @@ admin_router = APIRouter(
     dependencies=[*STAFF_GUARD, Depends(require_roles("hotel_admin"))],
 )
 admin_router.include_router(staff_admin_router)
-<<<<<<< HEAD
 admin_router.include_router(rooms_admin_router)
 admin_router.include_router(services_admin_router)
-=======
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
 api_router.include_router(staff_router)
 api_router.include_router(admin_router)

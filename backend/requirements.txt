@@ -12,7 +12,4 @@ python-multipart==0.0.20
 structlog==24.4.0
 prometheus-fastapi-instrumentator==7.0.2
 jsonschema==4.23.0
-<<<<<<< HEAD
 reportlab==4.2.5
-=======
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f

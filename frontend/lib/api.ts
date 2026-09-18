@@ -49,11 +49,7 @@ export function readCookie(name: string): string | null {
   return null;
 }
 
-<<<<<<< HEAD
 function request(path: string, init: RequestInit): Promise<Response> {
-=======
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
   if (init.body !== undefined && !headers.has("Content-Type")) {
@@ -63,7 +59,6 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     const token = readCookie(CSRF_COOKIE);
     if (token) headers.set(CSRF_HEADER, token);
   }
-<<<<<<< HEAD
   return fetch(path, { ...init, method, headers, credentials: "include" });
 }
 
@@ -108,42 +103,15 @@ export function saveBlob(blob: Blob, filename: string): void {
 
 const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) });
 
-=======
-
-  const response = await fetch(path, { ...init, method, headers, credentials: "include" });
-  if (response.status === 204) return undefined as T;
-
-  const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const error = (body as ApiErrorBody | null)?.error;
-    throw new ApiError(
-      response.status,
-      error?.code ?? "http_error",
-      error?.message ?? response.statusText,
-      error?.details ?? {},
-    );
-  }
-  return body as T;
-}
-
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 export const authApi = {
   login: (hotelSlug: string, email: string, password: string) =>
     apiFetch<{ staff_user_id: string; hotel_id: string; role: StaffRole }>(
       "/api/v1/auth/login",
-<<<<<<< HEAD
       { method: "POST", ...json({ hotel_slug: hotelSlug, email, password }) },
-=======
-      {
-        method: "POST",
-        body: JSON.stringify({ hotel_slug: hotelSlug, email, password }),
-      },
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
     ),
   logout: () => apiFetch<void>("/api/v1/auth/logout", { method: "POST" }),
   me: () => apiFetch<Me>("/api/v1/auth/me"),
 };
-<<<<<<< HEAD
 
 // ── Админка отеля (hotel_admin) ─────────────────────────────────
 
@@ -219,5 +187,3 @@ export const servicesApi = {
   update: (code: string, body: { is_enabled: boolean; sort_order?: number }) =>
     apiFetch<HotelServiceItem>(`${ADMIN}/services/${code}`, { method: "PUT", ...json(body) }),
 };
-=======
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f

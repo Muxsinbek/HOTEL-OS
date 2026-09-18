@@ -2,31 +2,22 @@ from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
-<<<<<<< HEAD
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.request_meta import ip_hash, user_agent
-=======
-from sqlalchemy.ext.asyncio import AsyncSession
-
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 from app.modules.audit.models import AuditLog
 from app.modules.requests.models import ActorType
 
 
 class AuditAction(StrEnum):
-<<<<<<< HEAD
     # вход и сессии
-=======
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
     LOGIN_SUCCESS = "staff.login.success"
     LOGIN_FAILED = "staff.login.failed"
     LOGOUT = "staff.logout"
     LOGOUT_ALL = "staff.logout_all"
     PASSWORD_CHANGED = "staff.password_changed"
     LOCKED = "staff.locked"
-<<<<<<< HEAD
     # управление персоналом
     STAFF_CREATED = "staff.created"
     STAFF_UPDATED = "staff.updated"
@@ -42,9 +33,6 @@ class AuditAction(StrEnum):
     ROOM_TOKEN_REVOKED = "room_token.revoked"
     # услуги
     HOTEL_SERVICE_UPDATED = "hotel_service.updated"
-=======
-    DEACTIVATED = "staff.deactivated"
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
 
 def record(
@@ -74,7 +62,6 @@ def record(
             user_agent=user_agent,
         )
     )
-<<<<<<< HEAD
 
 
 def record_staff_action(
@@ -101,5 +88,3 @@ def record_staff_action(
         ip_hash=ip_hash(request),
         user_agent=user_agent(request),
     )
-=======
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f

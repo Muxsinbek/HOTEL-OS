@@ -14,11 +14,7 @@ backend:lint:
   script:
     - cd backend && ruff check app tests migrations
 
-<<<<<<< HEAD
 .backend-db-job:
-=======
-backend:test:
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
   stage: test
   image: python:3.12-slim
   services:
@@ -37,7 +33,6 @@ backend:test:
     SECRET_KEY: ci-only-secret-key-not-for-production
     REDIS_URL: redis://redis:6379/0
   before_script:
-<<<<<<< HEAD
     - apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core
     - cd backend && pip install -r requirements-dev.txt
 
@@ -53,11 +48,6 @@ backend:timing:
   script:
     - pytest -q -m timing
   allow_failure: true
-=======
-    - cd backend && pip install -r requirements-dev.txt
-  script:
-    - pytest -q
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 
 frontend:typecheck:
   stage: lint

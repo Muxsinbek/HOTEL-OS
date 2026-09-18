@@ -11,10 +11,7 @@ from app.core.config import Settings, settings
 from app.core.errors import RateLimited
 from app.core.rate_limit import RateLimit
 from app.core.security import generate_session_id, keyed_hash, sha256_hex
-<<<<<<< HEAD
 from app.modules.auth import throttle
-=======
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
 from app.modules.auth.cookies import set_session_cookies
 from app.modules.auth.sessions import session_key_hash
 
@@ -114,10 +111,7 @@ def test_rate_limit_rejects_bad_config() -> None:
 
     with pytest.raises(ValueError):
         RateLimit(key_fn, limit=0, window=60, scope="bad")
-<<<<<<< HEAD
 
 
 def test_login_delay_schedule() -> None:
     assert [throttle.delay_for(n) for n in range(7)] == [0, 1, 2, 4, 8, 8, 8]
-=======
->>>>>>> 53c0f7eb920dad014fbaf9d12656184ff0b5a69f
