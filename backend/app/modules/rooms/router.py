@@ -23,6 +23,7 @@ from app.modules.rooms.models import Room, RoomToken
 from app.modules.rooms.plates import Plate, render_plates
 from app.modules.rooms.schemas import (
     AdminRoomOut,
+    CheckoutResult,
     IssuedToken,
     PrintJobOut,
     QrPlatesRequest,
@@ -41,22 +42,6 @@ Staff = Annotated[CurrentStaff, Depends(get_current_staff)]
 # Естественный порядок: этаж, длина номера, номер (101 < 1001, а не наоборот).
 ROOM_ORDER = (Room.floor.asc().nulls_last(), func.length(Room.number), Room.number)
 
-# ── /api/v1/staff/rooms — любой сотрудник ───────────────────────
-
-router = APIRouter(prefix="/rooms", tags=["staff: rooms"])
-
-
-@router.get("", response_model=list[RoomOut])
-async def list_rooms(session: DbSession) -> list[Room]:
-    # Без WHERE hotel_id: тенант уже задан сессией персонала, остальное делает RLS.
-    return list((await session.execute(select(Room).order_by(*ROOM_ORDER))).scalars())
-
-
-# ── /api/v1/admin/rooms — hotel_admin ───────────────────────────
-
-admin_router = APIRouter(prefix="/rooms", tags=["admin: rooms"])
-
-
 def _audit(
     session: AsyncSession, request: Request, staff: CurrentStaff, action: AuditAction,
     room: Room, **data,
@@ -74,6 +59,43 @@ async def _room_or_404(session: AsyncSession, room_id: UUID) -> Room:
     if room is None:
         raise NotFound("Room not found")
     return room
+
+
+# ── /api/v1/staff/rooms — любой сотрудник ───────────────────────
+
+router = APIRouter(prefix="/rooms", tags=["staff: rooms"])
+
+
+@router.get("", response_model=list[RoomOut])
+async def list_rooms(session: DbSession) -> list[Room]:
+    # Без WHERE hotel_id: тенант уже задан сессией персонала, остальное делает RLS.
+    return list((await session.execute(select(Room).order_by(*ROOM_ORDER))).scalars())
+
+
+@router.post("/{room_id}/checkout", response_model=CheckoutResult)
+async def checkout_room(
+    room_id: UUID, request: Request, staff: Staff, session: DbSession
+) -> CheckoutResult:
+    """Гость выехал: гасим его сессии, QR не трогаем.
+
+    Ротация QR для выезда не годится — таблички наклеены, а выезды каждый день.
+    Сессии не отзываются сами при появлении новой: в номере живут вдвоём, и второй
+    телефон законный. Только явное действие персонала (в дашборде — кнопка в карточке).
+    """
+    room = await _room_or_404(session, room_id)
+    revoked = await service.revoke_guest_sessions(session, room_id=room.id)
+    _audit(session, request, staff, AuditAction.ROOM_CHECKOUT, room, revoked_sessions=revoked)
+    log.info(
+        "room.checkout",
+        hotel_id=str(staff.hotel_id), room_id=str(room.id), revoked_sessions=revoked,
+    )
+    return CheckoutResult(room_id=room.id, room_number=room.number, revoked_sessions=revoked)
+
+
+
+# ── /api/v1/admin/rooms — hotel_admin ───────────────────────────
+
+admin_router = APIRouter(prefix="/rooms", tags=["admin: rooms"])
 
 
 async def _admin_room(session: AsyncSession, room: Room) -> AdminRoomOut:
@@ -289,9 +311,9 @@ async def print_qr_plates(
         "X-Skipped-Count": str(len(rooms) - len(targets)),
     }
     try:
-        await print_jobs.save(job)
-        headers["X-Print-Job-Id"] = str(job.id)
-        headers["X-Print-Job-Expires-At"] = job.expires_at.isoformat()
+        if await print_jobs.save(job):
+            headers["X-Print-Job-Id"] = str(job.id)
+            headers["X-Print-Job-Expires-At"] = job.expires_at.isoformat()
     except RedisError:
         # PDF важнее окна перепечатки: отдаём его и без задания.
         log.warning("qr_plates.print_job_not_saved", print_job=str(job.id), exc_info=True)

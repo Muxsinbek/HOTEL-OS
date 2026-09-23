@@ -28,9 +28,12 @@ PAYLOAD = "app/modules/requests/payload.py"
 REQ_ROUTER = "app/modules/requests/router.py"
 GUEST_DEPS = "app/modules/guests/dependencies.py"
 GUEST_ROUTER = "app/modules/guests/router.py"
+PRINT_JOBS = "app/modules/rooms/print_jobs.py"
+ROOMS_ROUTER = "app/modules/rooms/router.py"
 
 FLOW = "tests/test_guest_flow.py"
 REQ = "tests/test_requests.py"
+ROOMS = "tests/test_admin_rooms.py"
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +155,44 @@ MUTATIONS: tuple[Mutation, ...] = (
         "    if size > MAX_PAYLOAD_BYTES:", "    if False:",
         (f"{REQ}::test_oversized_payload_is_rejected_before_validation",),
         (f"{REQ}::test_oversized_payload_is_rejected_before_validation",),
+    ),
+    Mutation(
+        "печать: токены лежат в Redis как есть", PRINT_JOBS,
+        '            plate["token"] = seal(raw.token, aad=_aad(self.id, raw.room_id))',
+        '            plate["token"] = raw.token',
+        (f"{ROOMS}::test_print_job_tokens_are_encrypted_in_redis",),
+        (f"{ROOMS}::test_print_job_tokens_are_encrypted_in_redis",),
+    ),
+    Mutation(
+        "печать: шифротекст не привязан к заданию и номеру", PRINT_JOBS,
+        '    return f"qr_print_job:{job_id}:{room_id}"',
+        '    return "qr_print_job"',
+        (f"{ROOMS}::test_ciphertext_cannot_be_moved_between_print_jobs",),
+        (f"{ROOMS}::test_ciphertext_cannot_be_moved_between_print_jobs",),
+    ),
+    Mutation(
+        "печать: окно перепечатки не выключается", PRINT_JOBS,
+        "    if not settings.print_reprint_enabled:\n        return False",
+        "    if False:\n        return False",
+        (f"{ROOMS}::test_reprint_window_can_be_disabled",),
+        (f"{ROOMS}::test_reprint_window_can_be_disabled",),
+    ),
+    Mutation(
+        "чекаут: сессии не гасятся", ROOMS_ROUTER,
+        "    revoked = await service.revoke_guest_sessions(session, room_id=room.id)",
+        "    revoked = 0",
+        (f"{ROOMS}::test_checkout_revokes_guest_sessions_but_keeps_qr",
+         f"{ROOMS}::test_second_phone_in_the_room_is_not_kicked_out"),
+        (f"{ROOMS}::test_checkout_revokes_guest_sessions_but_keeps_qr",
+         f"{ROOMS}::test_second_phone_in_the_room_is_not_kicked_out"),
+    ),
+    Mutation(
+        "чекаут: заодно отзывает QR номера", ROOMS_ROUTER,
+        "    revoked = await service.revoke_guest_sessions(session, room_id=room.id)",
+        "    await service.revoke_active_token(session, room.id)\n"
+        "    revoked = await service.revoke_guest_sessions(session, room_id=room.id)",
+        (f"{ROOMS}::test_checkout_revokes_guest_sessions_but_keeps_qr",),
+        (f"{ROOMS}::test_checkout_revokes_guest_sessions_but_keeps_qr",),
     ),
     Mutation(
         "скан чужого номера продолжает старую сессию", GUEST_ROUTER,

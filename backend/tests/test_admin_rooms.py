@@ -1,13 +1,18 @@
 """Phase 4: номера, QR-токены и PDF с табличками (/api/v1/admin/rooms)."""
 
 import io
+import json
 import re
+import secrets
 from uuid import uuid4
 
 import pytest
+from pydantic import SecretStr
 from pypdf import PdfReader
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.core import crypto
+from app.core.config import settings
 from app.core.security import hash_opaque_token
 from app.db.redis import redis
 from app.db.resolvers import resolve_guest_session, resolve_room_token
@@ -15,9 +20,19 @@ from app.db.session import SessionFactory
 from app.modules.rooms import print_jobs
 from app.modules.rooms.service import InvalidRoomNumbers, derive_floor, parse_room_numbers
 from app.modules.staff.models import StaffRole
-from tests.conftest import MakeHotel, MakeStaff, Tenants, csrf, db_execute, logged_in
+from tests.conftest import (
+    MakeHotel,
+    MakeStaff,
+    Tenants,
+    csrf,
+    db_execute,
+    guest_client,
+    logged_in,
+)
 
 ROOMS = "/api/v1/admin/rooms"
+STAFF_ROOMS = "/api/v1/staff/rooms"
+GUEST_ME = "/api/v1/guest/me"
 TOKEN_IN_URL = re.compile(r"/g/([A-Za-z0-9_-]{22})")
 
 
@@ -330,3 +345,168 @@ async def test_print_job_is_per_hotel_and_expires(
         response = await client.get(f"{ROOMS}/qr-plates/{job_id}/pdf")
         assert response.status_code == 404
         assert (await client.get(f"{ROOMS}/qr-plates")).json() == []
+
+
+# ── Шифрование токенов печати ───────────────────────────────────
+
+
+async def test_print_job_tokens_are_encrypted_in_redis(
+    make_hotel: MakeHotel, make_staff: MakeStaff
+) -> None:
+    """TTL не спасает от AOF/RDB и бэкапов: в Redis должен лежать шифротекст."""
+    hotel = await make_hotel()
+    admin = await make_staff(hotel, role=StaffRole.HOTEL_ADMIN)
+    async with logged_in(admin) as client:
+        printed = await client.post(f"{ROOMS}/qr-plates", json={}, headers=csrf(client))
+        job_id = printed.headers["x-print-job-id"]
+        _, tokens = _pdf_tokens(printed.content)
+
+        raw = await redis.get(print_jobs.JOB_KEY.format(job_id=job_id))
+        assert tokens and all(token not in raw for token in tokens)
+        assert '"token": "v1.' in raw or '"token":"v1.' in raw
+
+        again = await client.get(f"{ROOMS}/qr-plates/{job_id}/pdf")
+        assert again.status_code == 200                    # и всё-таки расшифровывается
+        _, reprinted = _pdf_tokens(again.content)
+        assert sorted(reprinted) == sorted(tokens)
+
+
+async def test_print_job_is_unusable_after_key_rotation(
+    make_hotel: MakeHotel, make_staff: MakeStaff, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hotel = await make_hotel()
+    admin = await make_staff(hotel, role=StaffRole.HOTEL_ADMIN)
+    async with logged_in(admin) as client:
+        printed = await client.post(f"{ROOMS}/qr-plates", json={}, headers=csrf(client))
+        job_id = printed.headers["x-print-job-id"]
+
+        # Ключ сменили: старые шифротексты в Redis больше не читаются.
+        monkeypatch.setattr(settings, "print_token_key", SecretStr(secrets.token_urlsafe(32)))
+        crypto.print_token_key.cache_clear()
+        try:
+            assert (await client.get(f"{ROOMS}/qr-plates/{job_id}/pdf")).status_code == 404
+            assert (await client.get(f"{ROOMS}/qr-plates")).json() == []
+        finally:
+            crypto.print_token_key.cache_clear()
+
+
+async def test_reprint_window_can_be_disabled(
+    make_hotel: MakeHotel, make_staff: MakeStaff, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Отелю-параноику: печать остаётся, окно перепечатки — нет."""
+    hotel = await make_hotel()
+    admin = await make_staff(hotel, role=StaffRole.HOTEL_ADMIN)
+    monkeypatch.setattr(settings, "print_reprint_enabled", False)
+    async with logged_in(admin) as client:
+        printed = await client.post(f"{ROOMS}/qr-plates", json={}, headers=csrf(client))
+        assert printed.status_code == 200
+        assert "x-print-job-id" not in printed.headers
+
+        listed = await client.get(f"{ROOMS}/qr-plates")
+        assert listed.status_code == 409
+        assert listed.json()["error"]["code"] == "reprint_disabled"
+        assert (await client.get(f"{ROOMS}/qr-plates/{uuid4()}/pdf")).status_code == 409
+
+
+# ── Выезд гостя ─────────────────────────────────────────────────
+
+
+async def test_checkout_revokes_guest_sessions_but_keeps_qr(
+    make_hotel: MakeHotel, make_staff: MakeStaff, migrator_engine: AsyncEngine
+) -> None:
+    """Таблички наклеены, а выезды каждый день: ротация QR для этого не годится."""
+    hotel = await make_hotel()
+    reception = await make_staff(hotel, role=StaffRole.RECEPTION)
+    async with guest_client(hotel.active_token) as guest:
+        assert (await guest.get(GUEST_ME)).status_code == 200
+
+        async with logged_in(reception, ip="10.61.0.1") as client:
+            checkout = await client.post(
+                f"{STAFF_ROOMS}/{hotel.room_ids[0]}/checkout", headers=csrf(client)
+            )
+            assert checkout.status_code == 200, checkout.text
+            assert checkout.json()["room_number"] == "101"
+            assert checkout.json()["revoked_sessions"] == 2     # фикстурная + эта
+
+        assert (await guest.get(GUEST_ME)).status_code == 401
+
+    # QR не тронут: следующий гость сканирует ту же табличку.
+    async with guest_client(hotel.active_token, ip="10.61.0.2") as next_guest:
+        assert (await next_guest.get(GUEST_ME)).json()["room"]["number"] == "101"
+        assert (await next_guest.get("/api/v1/guest/requests")).json() == []
+
+    events = await db_execute(
+        migrator_engine, hotel.hotel_id,
+        "SELECT data->>'number', data->>'revoked_sessions' FROM audit_log "
+        "WHERE action = 'room.checkout'",
+    )
+    assert events == [("101", "2")]
+
+
+async def test_second_phone_in_the_room_is_not_kicked_out(
+    make_hotel: MakeHotel, make_staff: MakeStaff
+) -> None:
+    """В номере живут вдвоём: новая сессия не отзывает старую, это делает только чекаут."""
+    hotel = await make_hotel()
+    reception = await make_staff(hotel, role=StaffRole.RECEPTION)
+    async with (
+        guest_client(hotel.active_token) as first,
+        guest_client(hotel.active_token, ip="10.62.0.2") as second,
+    ):
+        assert (await first.get(GUEST_ME)).status_code == 200
+        assert (await second.get(GUEST_ME)).status_code == 200
+
+        async with logged_in(reception, ip="10.62.0.3") as client:
+            await client.post(f"{STAFF_ROOMS}/{hotel.room_ids[0]}/checkout", headers=csrf(client))
+        assert (await first.get(GUEST_ME)).status_code == 401
+        assert (await second.get(GUEST_ME)).status_code == 401
+
+
+async def test_checkout_is_scoped_to_room_and_hotel(
+    tenants: Tenants, make_hotel: MakeHotel, make_staff: MakeStaff
+) -> None:
+    hotel = await make_hotel()
+    reception = await make_staff(hotel, role=StaffRole.RECEPTION)
+    stranger = await make_staff(tenants.b, role=StaffRole.HOTEL_ADMIN)
+    async with guest_client(hotel.active_token) as guest:
+        async with logged_in(stranger, ip="10.63.0.1") as outsider:
+            foreign = await outsider.post(
+                f"{STAFF_ROOMS}/{hotel.room_ids[0]}/checkout", headers=csrf(outsider)
+            )
+            assert foreign.status_code == 404
+        async with logged_in(reception, ip="10.63.0.2") as client:
+            other_room = await client.post(
+                f"{STAFF_ROOMS}/{hotel.room_ids[1]}/checkout", headers=csrf(client)
+            )
+            assert other_room.json()["revoked_sessions"] == 0     # соседний номер не тронут
+        assert (await guest.get(GUEST_ME)).status_code == 200
+
+        # Гость выселить себя (и соседа) не может: ручка персонала.
+        assert (await guest.post(f"{STAFF_ROOMS}/{hotel.room_ids[0]}/checkout")).status_code == 401
+
+
+async def test_ciphertext_cannot_be_moved_between_print_jobs(
+    make_hotel: MakeHotel, make_staff: MakeStaff
+) -> None:
+    """AAD привязывает шифротекст к заданию и номеру: переставить его некуда."""
+    hotel = await make_hotel()
+    admin = await make_staff(hotel, role=StaffRole.HOTEL_ADMIN)
+    async with logged_in(admin) as client:
+        first = await client.post(f"{ROOMS}/qr-plates", json={}, headers=csrf(client))
+        second = await client.post(
+            f"{ROOMS}/qr-plates", json={"rotate": True}, headers=csrf(client)
+        )
+        donor, target = (r.headers["x-print-job-id"] for r in (first, second))
+
+        donor_key = print_jobs.JOB_KEY.format(job_id=donor)
+        target_key = print_jobs.JOB_KEY.format(job_id=target)
+        stolen = json.loads(await redis.get(donor_key))["plates"][0]
+        job = json.loads(await redis.get(target_key))
+        plate = next(p for p in job["plates"] if p["room_id"] == stolen["room_id"])
+        plate["token"] = stolen["token"]           # тот же номер, но из другого задания
+        await redis.set(target_key, json.dumps(job), keepttl=True)
+
+        assert (await client.get(f"{ROOMS}/qr-plates/{target}/pdf")).status_code == 404
+        # Нечитаемое задание выпадает и из списка, а соседнее остаётся.
+        listed = [j["id"] for j in (await client.get(f"{ROOMS}/qr-plates")).json()]
+        assert listed == [donor]

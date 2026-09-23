@@ -86,3 +86,9 @@ class PrintJobOut(BaseModel):
     expires_at: datetime           # после этого повторная загрузка невозможна
     plates: int
     created_by: UUID
+
+
+class CheckoutResult(BaseModel):
+    room_id: UUID
+    room_number: str
+    revoked_sessions: int

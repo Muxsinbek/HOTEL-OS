@@ -78,8 +78,13 @@ class Settings(BaseSettings):
     # TTF с кириллицей и узбекской латиницей (fonts-dejavu-core в образе).
     pdf_font_regular: str = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     pdf_font_bold: str = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-    # Окно повторной загрузки PDF: сырые токены задания печати живут в Redis столько.
+    # Окно повторной загрузки PDF: токены задания печати живут в Redis столько.
     qr_print_job_ttl_seconds: int = 24 * 3600
+    # Окно можно выключить целиком: печать останется, перепечатка — нет.
+    print_reprint_enabled: bool = True
+    # 32 байта (base64url или hex) для AES-GCM над токенами печати. Пусто — ключ
+    # выводится из SECRET_KEY: в Redis его всё равно нет, но ротировать отдельно нельзя.
+    print_token_key: SecretStr = SecretStr("")
 
     @property
     def cookie_secure(self) -> bool:
