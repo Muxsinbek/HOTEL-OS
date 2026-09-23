@@ -34,6 +34,7 @@ ROOMS_ROUTER = "app/modules/rooms/router.py"
 FLOW = "tests/test_guest_flow.py"
 REQ = "tests/test_requests.py"
 ROOMS = "tests/test_admin_rooms.py"
+SSE = "tests/test_guest_events.py"
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,6 +201,34 @@ MUTATIONS: tuple[Mutation, ...] = (
         "            False",
         (f"{FLOW}::test_scanning_another_room_starts_new_session",),
         (f"{FLOW}::test_scanning_another_room_starts_new_session",),
+    ),
+    Mutation(
+        "SSE: в поток идут чужие события", GUEST_ROUTER,
+        '                elif payload.get("guest_session_id") == str(guest_session_id):',
+        "                elif True:",
+        (f"{SSE}::test_stream_carries_only_own_requests",),
+        (f"{SSE}::test_stream_carries_only_own_requests",),
+    ),
+    Mutation(
+        "SSE: поток переживает выселение гостя", GUEST_ROUTER,
+        "                    if not await _session_alive(hotel_id, guest_session_id):",
+        "                    if False:",
+        (f"{SSE}::test_stream_closes_after_checkout",),
+        (f"{SSE}::test_stream_closes_after_checkout",),
+    ),
+    Mutation(
+        "SSE: поток открывается без снимка", GUEST_ROUTER,
+        '        yield _sse("snapshot", {"requests": snapshot})',
+        '        yield b": start\\n\\n"',
+        (f"{SSE}::test_stream_opens_with_a_snapshot",),
+        (f"{SSE}::test_stream_opens_with_a_snapshot",),
+    ),
+    Mutation(
+        "SSE: статусы не публикуются", REQ_ROUTER,
+        "        _publish(background, events.STATUS_CHANGED, updated, row[2])",
+        "        pass",
+        (f"{SSE}::test_status_change_reaches_the_guest",),
+        (f"{SSE}::test_status_change_reaches_the_guest",),
     ),
 )
 

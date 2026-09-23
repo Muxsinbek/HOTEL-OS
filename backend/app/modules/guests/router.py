@@ -5,12 +5,16 @@ QR ведёт на {GUEST_APP_URL}/g/{token}; страница обменива�
 идёт по cookie сессии, которую можно отозвать отдельно от таблички на стене.
 """
 
+import asyncio
+import json
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, update
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
@@ -23,10 +27,17 @@ from app.modules.guests.cookies import GUEST_SESSION_COOKIE, set_guest_cookies
 from app.modules.guests.dependencies import CurrentGuest, get_current_guest
 from app.modules.guests.models import GUEST_SESSION_TTL_HOURS, GuestSession
 from app.modules.hotels.models import Hotel
+from app.modules.requests import events as request_events
 from app.modules.requests import service as requests_service
 from app.modules.rooms.models import Room
 
 Locale = Annotated[str, Field(pattern="^(en|ru|uz)$")]
+
+# Тишина в шине дольше — отправляем комментарий: иначе прокси и мобильный NAT режут
+# «зависшее» соединение, а телефон в кармане этого не замечает.
+HEARTBEAT_SECONDS = 20.0
+# Поток не вечный: после этого клиент переподключается и получает свежий снимок.
+MAX_STREAM_SECONDS = 30 * 60
 
 public_router = APIRouter(prefix="/guest", tags=["guest"])
 router = APIRouter(prefix="/guest", tags=["guest"])
@@ -70,6 +81,12 @@ class GuestContext(BaseModel):
     hotel: GuestHotel
     room: GuestRoom
     session: GuestSessionOut
+
+
+class LocaleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    locale: Locale
 
 
 class GuestServiceOut(BaseModel):
@@ -194,3 +211,89 @@ async def guest_services(guest: Guest, session: DbSession) -> list[GuestServiceO
         GuestServiceOut.model_validate(service)
         for service in await requests_service.enabled_services(session)
     ]
+
+
+@router.patch("/me", response_model=GuestContext)
+async def set_locale(
+    payload: LocaleUpdate, guest: Guest, session: DbSession
+) -> GuestContext:
+    """Язык гостя живёт в сессии: телефон один, а язык интерфейса — его выбор."""
+    await session.execute(
+        update(GuestSession)
+        .where(GuestSession.id == guest.guest_session_id)
+        .values(locale=payload.locale)
+        .execution_options(synchronize_session=False)
+    )
+    hotel = (await session.execute(select(Hotel))).scalar_one()
+    room = (await session.execute(select(Room).where(Room.id == guest.room_id))).scalar_one()
+    return GuestContext(
+        hotel=GuestHotel.model_validate(hotel),
+        room=GuestRoom.model_validate(room),
+        session=GuestSessionOut(expires_at=guest.expires_at, locale=payload.locale),
+    )
+
+
+async def _session_alive(hotel_id: Any, guest_session_id: Any) -> bool:
+    """Выселили, отозвали QR или истёк срок — поток пора закрывать."""
+    async with tenant_session(TenantContext(hotel_id)) as session:
+        return bool(
+            (
+                await session.execute(
+                    select(
+                        exists().where(
+                            GuestSession.id == guest_session_id,
+                            GuestSession.revoked_at.is_(None),
+                            GuestSession.expires_at > func.now(),
+                        )
+                    )
+                )
+            ).scalar_one()
+        )
+
+
+def _sse(event: str, data: dict[str, Any]) -> bytes:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
+
+
+@router.get("/events")
+async def guest_events(request: Request, guest: Guest, session: DbSession) -> StreamingResponse:
+    """SSE: статусы своих заявок. Один поток на телефон, экраны фильтруют на клиенте.
+
+    Шина ничего не хранит, поэтому поток открывается снимком текущих статусов: после
+    разрыва (лифт, лифт обратно) клиент переподключается и снова видит правду.
+    """
+    snapshot = [
+        {"request_id": str(row[0].id), "number": row[0].number,
+         "status": row[0].status.value, "service_code": row[1]}
+        for row in await requests_service.list_for_guest(session, guest.guest_session_id)
+    ]
+    hotel_id, guest_session_id = guest.hotel_id, guest.guest_session_id
+
+    async def stream() -> AsyncIterator[bytes]:
+        yield _sse("snapshot", {"requests": snapshot})
+        deadline = asyncio.get_running_loop().time() + MAX_STREAM_SECONDS
+        events = request_events.subscribe(hotel_id, idle_timeout=HEARTBEAT_SECONDS)
+        try:
+            async for payload in events:
+                if asyncio.get_running_loop().time() >= deadline:
+                    yield _sse("closed", {"reason": "max_age"})
+                    return
+                if payload is None:                      # тишина
+                    if not await _session_alive(hotel_id, guest_session_id):
+                        yield _sse("closed", {"reason": "session_ended"})
+                        return
+                    yield b": ping\n\n"
+                elif payload.get("guest_session_id") == str(guest_session_id):
+                    yield _sse(payload["event"], payload)
+        finally:
+            await events.aclose()
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-store",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",     # nginx не должен копить SSE в буфере
+        },
+    )

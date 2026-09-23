@@ -5,6 +5,7 @@
 изоляции выполняются ролью hotelos_app — той же, что и у API.
 """
 
+import asyncio
 import os
 from urllib.parse import urlsplit, urlunsplit
 
@@ -32,6 +33,7 @@ from uuid import UUID, uuid4  # noqa: E402
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
+import uvicorn  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
 from sqlalchemy import text  # noqa: E402
@@ -440,6 +442,48 @@ async def logged_in(
 async def guest_client(token: str, ip: str = "10.80.0.1") -> AsyncIterator[httpx.AsyncClient]:
     """Скан QR: обменивает токен номера на cookie гостевой сессии."""
     async with api_client(ip) as client:
+        response = await client.post("/api/v1/guest/sessions", json={"token": token})
+        assert response.status_code == 200, response.text
+        yield client
+
+
+@pytest_asyncio.fixture(scope="session")
+async def live_server() -> AsyncIterator[str]:
+    """Настоящий HTTP-сервер на случайном порту.
+
+    Нужен для SSE: httpx с ASGI-транспортом дочитывает ответ до конца, а поток событий
+    не кончается никогда. Сервер живёт в том же процессе и той же БД, что и остальные
+    тесты, поэтому обычные ручки можно дёргать как раньше — через ASGI.
+    """
+    server = uvicorn.Server(
+        uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", access_log=False)
+    )
+    started = asyncio.Event()
+    original = server.startup
+
+    async def startup(*args, **kwargs):     # noqa: ANN002, ANN003
+        await original(*args, **kwargs)
+        started.set()
+
+    server.startup = startup                # type: ignore[method-assign]
+    serving = asyncio.create_task(server.serve())
+    done, _ = await asyncio.wait(
+        [asyncio.create_task(started.wait()), serving], return_when=asyncio.FIRST_COMPLETED
+    )
+    if serving in done:                     # сервер не поднялся — покажем настоящую причину
+        await serving
+    port = server.servers[0].sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        await serving
+
+
+@asynccontextmanager
+async def live_guest_client(base_url: str, token: str) -> AsyncIterator[httpx.AsyncClient]:
+    """Гость на настоящем сервере: те же cookies, но ответы можно читать по кускам."""
+    async with httpx.AsyncClient(base_url=base_url, timeout=10.0) as client:
         response = await client.post("/api/v1/guest/sessions", json={"token": token})
         assert response.status_code == 200, response.text
         yield client

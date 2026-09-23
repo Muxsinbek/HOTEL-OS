@@ -5,7 +5,16 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 import structlog
-from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    Header,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from sqlalchemy import Row, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +28,7 @@ from app.modules.guests.dependencies import (
 )
 from app.modules.guests.models import GuestSession
 from app.modules.hotels.models import Hotel
-from app.modules.requests import service
+from app.modules.requests import events, service
 from app.modules.requests.models import RequestStatus
 from app.modules.requests.schemas import (
     GuestRequestCreate,
@@ -51,6 +60,26 @@ def _idempotency_key(value: str | None) -> str:
     if value is None or not _IDEMPOTENCY_KEY_RE.fullmatch(value):
         raise IdempotencyKeyRequired()
     return value
+
+
+def _publish(
+    background: BackgroundTasks, event: str, request, service_code: str
+) -> None:
+    """Событие в шину — фоном, то есть уже после commit сессии запроса.
+
+    Иначе подписчик успеет прочитать БД раньше, чем туда попадёт новый статус.
+    """
+    background.add_task(
+        events.publish,
+        request.hotel_id,
+        event=event,
+        request_id=request.id,
+        guest_session_id=request.guest_session_id,
+        room_id=request.room_id,
+        number=request.number,
+        status=request.status,
+        service_code=service_code,
+    )
 
 
 def _guest_out(row: Row) -> GuestRequestOut:
@@ -88,6 +117,7 @@ guest_router = APIRouter(prefix="/requests", tags=["guest: requests"])
 async def create_request(
     payload: GuestRequestCreate,
     response: Response,
+    background: BackgroundTasks,
     guest: Guest,
     session: DbSession,
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
@@ -112,6 +142,7 @@ async def create_request(
     if created.replayed:
         response.headers["Idempotent-Replayed"] = "true"
     else:
+        _publish(background, events.CREATED, created.request, payload.service_code)
         log.info(
             "request.created",
             hotel_id=str(guest.hotel_id), request_id=str(created.request.id),
@@ -141,16 +172,18 @@ async def get_my_request(
 
 @guest_router.post("/{request_id}/cancel", response_model=GuestRequestOut)
 async def cancel_my_request(
-    request_id: UUID, guest: Guest, session: DbSession
+    request_id: UUID, background: BackgroundTasks, guest: Guest, session: DbSession
 ) -> GuestRequestOut:
     """Отменить, пока заявку не взяли в работу. Повторная отмена — no-op."""
-    request, _ = await service.transition(
+    request, changed = await service.transition(
         session,
         request_id=request_id,
         target=RequestStatus.CANCELLED,
         guest_session_id=guest.guest_session_id,
     )
     row = await service.get_for_guest(session, request.id, guest.guest_session_id)
+    if changed:
+        _publish(background, events.STATUS_CHANGED, request, row[1])
     return _guest_out(row)
 
 
@@ -192,6 +225,7 @@ async def change_status(
     request_id: UUID,
     payload: TransitionRequest,
     request: Request,
+    background: BackgroundTasks,
     staff: Staff,
     session: DbSession,
 ) -> StaffRequestOut:
@@ -203,10 +237,12 @@ async def change_status(
         by_staff_id=staff.staff_user_id,
         comment=payload.comment,
     )
+    row = await service.get_for_staff(session, request_id)
     if changed:
+        _publish(background, events.STATUS_CHANGED, updated, row[2])
         log.info(
             "request.status_changed",
             hotel_id=str(staff.hotel_id), request_id=str(updated.id),
             to=payload.to_status.value, staff_user_id=str(staff.staff_user_id),
         )
-    return _staff_out(await service.get_for_staff(session, request_id))
+    return _staff_out(row)
