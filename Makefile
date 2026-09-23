@@ -71,6 +71,9 @@ test: ## Тесты бэкенда (отдельная БД hotelos_test, пер
 test-timing: ## Тесты с замерами времени (в CI — неблокирующая джоба)
 	$(API) pytest -q -m timing
 
+mutations: ## Проверка «от обратного»: ломаем инвариант → тест обязан упасть
+	$(API) python scripts/mutation_check.py
+
 lint: ## Линтеры
 	$(API) ruff check app tests migrations
 	$(COMPOSE) exec web npm run typecheck
@@ -80,4 +83,4 @@ health: ## Проверить готовность
 	@curl -sS  http://localhost:8000/api/v1/readyz  | python3 -m json.tool
 
 .PHONY: help init up down clean logs logs-api ps sh-api db-bootstrap migrate downgrade \
-	revision seed seed-reset db-reset psql psql-app test test-timing lint health
+	revision seed seed-reset db-reset psql psql-app test test-timing mutations lint health
