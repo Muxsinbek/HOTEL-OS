@@ -8,7 +8,7 @@ csrf_token  — НЕ HttpOnly: фронт читает его и шлёт в X-C
 
 from fastapi import Response
 
-from app.core.config import settings
+from app.core.cookies import session_cookie_params
 from app.core.security import keyed_hash
 
 SESSION_COOKIE = "hs_session"
@@ -27,24 +27,18 @@ def csrf_token_for(session_key_hash: str) -> str:
     return keyed_hash(session_key_hash, purpose="csrf")
 
 
-def _cookie_params(max_age: int) -> dict:
-    return {
-        "max_age": max_age,
-        "path": "/",
-        "secure": settings.cookie_secure,
-        "samesite": "strict",
-    }
-
-
 def set_session_cookies(response: Response, *, sid: str, csrf_token: str, max_age: int) -> None:
-    response.set_cookie(SESSION_COOKIE, sid, httponly=True, **_cookie_params(max_age))
+    response.set_cookie(SESSION_COOKIE, sid, httponly=True, **session_cookie_params(max_age))
     set_csrf_cookie(response, csrf_token=csrf_token, max_age=max_age)
 
 
 def set_csrf_cookie(response: Response, *, csrf_token: str, max_age: int) -> None:
-    response.set_cookie(CSRF_COOKIE, csrf_token, httponly=False, **_cookie_params(max_age))
+    response.set_cookie(
+        CSRF_COOKIE, csrf_token, httponly=False, **session_cookie_params(max_age)
+    )
 
 
 def clear_session_cookies(response: Response) -> None:
     for name in AUTH_COOKIES:
-        response.delete_cookie(name, path="/", secure=settings.cookie_secure, samesite="strict")
+        params = {k: v for k, v in session_cookie_params(0).items() if k != "max_age"}
+        response.delete_cookie(name, **params)

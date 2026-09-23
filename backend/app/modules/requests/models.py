@@ -74,6 +74,9 @@ class Request(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     locale: Mapped[str] = mapped_column(String(2))       # язык гостя — для ответов/уведомлений
     assigned_staff_id: Mapped[uuid.UUID | None]
     closed_at: Mapped[datetime | None]
+    # Idempotency-Key гостевого запроса на создание: повтор (сеть моргнула, двойной тап)
+    # возвращает уже созданную заявку. Уникален в пределах гостевой сессии.
+    idempotency_key: Mapped[str | None] = mapped_column(String(64))
 
     __table_args__ = (
         # Составные FK: ссылка на номер/сессию/сотрудника ДРУГОГО отеля невозможна
@@ -90,6 +93,14 @@ class Request(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
         Index("ix_requests_hotel_id_status_created_at", "hotel_id", "status", "created_at"),
         Index("ix_requests_hotel_id_room_id_created_at", "hotel_id", "room_id", "created_at"),
         Index("ix_requests_hotel_id_guest_session_id", "hotel_id", "guest_session_id"),
+        Index(
+            "uq_requests_hotel_id_guest_session_id_idempotency_key",
+            "hotel_id",
+            "guest_session_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
         CheckConstraint("number > 0", name="number_positive"),
         CheckConstraint("jsonb_typeof(payload) = 'object'", name="payload_is_object"),
         CheckConstraint(f"locale IN ({LOCALES_SQL})", name="locale"),

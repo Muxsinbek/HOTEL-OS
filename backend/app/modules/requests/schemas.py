@@ -1,0 +1,75 @@
+from datetime import datetime
+from typing import Annotated, Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.modules.requests.models import RequestStatus
+
+Locale = Annotated[str, Field(pattern="^(en|ru|uz)$")]
+
+
+class GuestRequestCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    service_code: Annotated[str, Field(min_length=2, max_length=32)]
+    payload: dict[str, Any] = Field(default_factory=dict)
+    locale: Locale | None = None     # не задан — язык сессии, иначе язык отеля
+
+
+class StatusChange(BaseModel):
+    status: RequestStatus
+    at: datetime
+
+
+class GuestRequestOut(BaseModel):
+    id: UUID
+    number: int
+    service_code: str
+    status: RequestStatus
+    payload: dict[str, Any]
+    locale: str
+    created_at: datetime
+    updated_at: datetime
+    closed_at: datetime | None
+
+
+class GuestRequestDetail(GuestRequestOut):
+    history: list[StatusChange]
+
+
+class TransitionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    to_status: RequestStatus
+    comment: Annotated[str, Field(max_length=500)] | None = None
+
+
+class StaffRequestOut(BaseModel):
+    id: UUID
+    number: int
+    room_number: str
+    service_code: str
+    service_title: dict[str, Any]
+    status: RequestStatus
+    payload: dict[str, Any]
+    locale: str
+    assigned_staff_id: UUID | None
+    created_at: datetime
+    updated_at: datetime
+    closed_at: datetime | None
+
+
+class StaffEventOut(BaseModel):
+    event_type: str
+    from_status: RequestStatus | None
+    to_status: RequestStatus | None
+    actor_type: str
+    actor_staff_id: UUID | None
+    actor_name: str | None
+    data: dict[str, Any]
+    created_at: datetime
+
+
+class StaffRequestDetail(StaffRequestOut):
+    events: list[StaffEventOut]

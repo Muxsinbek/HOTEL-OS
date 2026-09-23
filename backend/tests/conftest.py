@@ -183,7 +183,11 @@ async def _create_tenant(
     """Отель с минимум одной строкой в КАЖДОЙ тенант-таблице."""
     now = datetime.now(UTC)
     # id задаём сами: контекст тенанта нужен ДО INSERT (WITH CHECK на hotels).
-    hotel = Hotel(id=uuid7(), slug=slug, name=f"Hotel {slug}", is_active=is_active)
+    # last_request_number=1: ниже вставляется заявка №1 — счётчик отеля должен это учитывать,
+    # иначе первая же заявка гостя получит занятый номер.
+    hotel = Hotel(
+        id=uuid7(), slug=slug, name=f"Hotel {slug}", is_active=is_active, last_request_number=1
+    )
     data = TenantData(hotel_id=hotel.id, slug=slug, chat_id=chat_id)
     tokens = {name: generate_opaque_token() for name in (
         "active_token", "revoked_token", "active_session", "expired_session", "revoked_session"
@@ -427,3 +431,23 @@ async def logged_in(
     async with api_client(ip) as client:
         await login_as(client, account)
         yield client
+
+
+# ── Гость (Phase 5) ─────────────────────────────────────────────
+
+
+@asynccontextmanager
+async def guest_client(token: str, ip: str = "10.80.0.1") -> AsyncIterator[httpx.AsyncClient]:
+    """Скан QR: обменивает токен номера на cookie гостевой сессии."""
+    async with api_client(ip) as client:
+        response = await client.post("/api/v1/guest/sessions", json={"token": token})
+        assert response.status_code == 200, response.text
+        yield client
+
+
+def guest_csrf(client: httpx.AsyncClient) -> dict[str, str]:
+    return {"X-CSRF-Token": client.cookies["hg_csrf"]}
+
+
+def idempotency(key: str | None = None) -> dict[str, str]:
+    return {"Idempotency-Key": key or uuid4().hex}
