@@ -50,6 +50,16 @@ async def _guest_request(hotel: TenantData) -> str:
         return response.json()["id"]
 
 
+async def _issue_token(hotel: TenantData, make_staff: MakeStaff, room_id) -> str:
+    """QR соседнего номера — чтобы прийти к заявке чужой гостевой сессией."""
+    admin = await make_staff(hotel, role=StaffRole.HOTEL_ADMIN)
+    async with logged_in(admin, ip="10.96.0.9") as client:
+        response = await client.post(
+            f"/api/v1/admin/rooms/{room_id}/token", headers=csrf(client)
+        )
+    return response.json()["token"]
+
+
 async def _transition(
     staff: StaffAccount, request_id: str, to_status: str, ip: str = "10.90.0.1", **extra
 ):
@@ -412,3 +422,70 @@ async def test_end_to_end_qr_to_done(
         "SELECT assigned_staff_id FROM requests WHERE id = :id", {"id": request_id},
     )
     assert assigned == reception.id
+
+
+# ── Оценка закрытой заявки ──────────────────────────────────────
+
+
+async def test_guest_rates_a_closed_request(
+    make_hotel: MakeHotel, make_staff: MakeStaff, migrator_engine: AsyncEngine
+) -> None:
+    hotel = await make_hotel()
+    staff = await make_staff(hotel, role=StaffRole.RECEPTION)
+    async with guest_client(hotel.active_token) as guest:
+        created = (
+            await guest.post(
+                GUEST_REQUESTS, json={"service_code": "taxi", "payload": TAXI},
+                headers=guest_csrf(guest) | idempotency(),
+            )
+        ).json()
+        url = f"{GUEST_REQUESTS}/{created['id']}/feedback"
+
+        early = await guest.post(url, json={"rating": "up"}, headers=guest_csrf(guest))
+        assert early.status_code == 409                    # заявка ещё в работе
+        assert early.json()["error"]["code"] == "request_still_open"
+
+        assert (await _transition(staff, created["id"], "done")).status_code == 200
+        rated = await guest.post(url, json={"rating": "up"}, headers=guest_csrf(guest))
+        assert rated.status_code == 200, rated.text
+        assert rated.json()["feedback"] == "up"
+        assert (await guest.get(f"{GUEST_REQUESTS}/{created['id']}")).json()["feedback"] == "up"
+
+        again = await guest.post(url, json={"rating": "down"}, headers=guest_csrf(guest))
+        assert again.status_code == 409                    # переголосовать нельзя
+        assert again.json()["error"]["code"] == "feedback_already_given"
+
+        assert (
+            await guest.post(url, json={"rating": "meh"}, headers=guest_csrf(guest))
+        ).status_code == 422
+
+    events = await db_execute(
+        migrator_engine, hotel.hotel_id,
+        "SELECT event_type, actor_type, data->>'feedback' FROM request_events "
+        "WHERE request_id = :id AND data ? 'feedback'",
+        {"id": created["id"]},
+    )
+    assert events == [("comment", "guest", "up")]
+
+
+async def test_feedback_is_scoped_to_the_guest(
+    make_hotel: MakeHotel, make_staff: MakeStaff
+) -> None:
+    hotel = await make_hotel()
+    staff = await make_staff(hotel, role=StaffRole.RECEPTION)
+    request_id = await _guest_request(hotel)
+    assert (await _transition(staff, request_id, "cancelled")).status_code == 200
+
+    other_token = await _issue_token(hotel, make_staff, hotel.room_ids[1])
+    async with guest_client(other_token, ip="10.96.0.1") as neighbour:
+        stranger = await neighbour.post(
+            f"{GUEST_REQUESTS}/{request_id}/feedback",
+            json={"rating": "down"}, headers=guest_csrf(neighbour),
+        )
+        assert stranger.status_code == 404
+        assert (
+            await neighbour.post(
+                f"{GUEST_REQUESTS}/{uuid7()}/feedback",
+                json={"rating": "up"}, headers=guest_csrf(neighbour),
+            )
+        ).status_code == 404

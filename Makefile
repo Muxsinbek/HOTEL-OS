@@ -1,5 +1,6 @@
 .DEFAULT_GOAL := help
 COMPOSE := docker compose
+PLAYWRIGHT_IMAGE := mcr.microsoft.com/playwright:v1.49.1-noble
 API := $(COMPOSE) exec api
 
 help: ## Показать команды
@@ -74,6 +75,20 @@ test-timing: ## Тесты с замерами времени (в CI — неб�
 mutations: ## Проверка «от обратного»: ломаем инвариант → тест обязан упасть
 	$(API) python scripts/mutation_check.py
 
+test-web: ## Юнит-тесты фронта (рендерер формы по form_schema)
+	$(COMPOSE) exec web npm test
+
+E2E_COMPOSE := docker compose -f docker-compose.yml -f docker-compose.e2e.yml
+E2E_RUN := docker run --rm --network hotelos_default -e WEB_URL=http://web-e2e:3000 -v "$(CURDIR)/e2e:/work" -w /work $(PLAYWRIGHT_IMAGE)
+
+e2e: ## Playwright: гостевой сценарий в браузере (поднимает фронт в prod-сборке)
+	$(E2E_COMPOSE) up -d --build web-e2e
+	$(E2E_RUN) sh -c "npm install --silent --no-audit --no-fund && npx playwright test"
+
+perf: ## Бюджет первого экрана гостя на 3G Slow
+	$(E2E_COMPOSE) up -d --build web-e2e
+	$(E2E_RUN) sh -c "npm install --silent --no-audit --no-fund && node perf.mjs"
+
 lint: ## Линтеры
 	$(API) ruff check app tests migrations
 	$(COMPOSE) exec web npm run typecheck
@@ -83,4 +98,4 @@ health: ## Проверить готовность
 	@curl -sS  http://localhost:8000/api/v1/readyz  | python3 -m json.tool
 
 .PHONY: help init up down clean logs logs-api ps sh-api db-bootstrap migrate downgrade \
-	revision seed seed-reset db-reset psql psql-app test test-timing mutations lint health
+	revision seed seed-reset db-reset psql psql-app test test-timing mutations test-web e2e perf lint health

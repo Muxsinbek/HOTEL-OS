@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -34,8 +34,18 @@ class GuestRequestOut(BaseModel):
     closed_at: datetime | None
 
 
+Rating = Literal["up", "down"]
+
+
 class GuestRequestDetail(GuestRequestOut):
     history: list[StatusChange]
+    feedback: Rating | None = None      # оценка гостя по закрытой заявке
+
+
+class FeedbackIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rating: Rating
 
 
 class TransitionRequest(BaseModel):

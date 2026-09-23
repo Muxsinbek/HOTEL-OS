@@ -83,7 +83,9 @@ async def test_stream_opens_with_a_snapshot(live_server: str, make_hotel: MakeHo
         async with guest.stream("GET", EVENTS) as response:
             assert response.status_code == 200
             assert response.headers["content-type"].startswith("text/event-stream")
-            assert response.headers["cache-control"] == "no-store"
+            # no-transform: иначе gzip по пути (nginx, прокси Next) копит кадры
+            # в буфере сжатия — в браузере поток «молчит», хотя curl его видит.
+            assert response.headers["cache-control"] == "no-store, no-transform"
             [(event, data)] = await Events(response).read()
 
     assert event == "snapshot"

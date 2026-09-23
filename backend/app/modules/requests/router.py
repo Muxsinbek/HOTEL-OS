@@ -31,6 +31,7 @@ from app.modules.hotels.models import Hotel
 from app.modules.requests import events, service
 from app.modules.requests.models import RequestStatus
 from app.modules.requests.schemas import (
+    FeedbackIn,
     GuestRequestCreate,
     GuestRequestDetail,
     GuestRequestOut,
@@ -158,16 +159,41 @@ async def list_my_requests(guest: Guest, session: DbSession) -> list[GuestReques
     return [_guest_out(row) for row in rows]
 
 
-@guest_router.get("/{request_id}", response_model=GuestRequestDetail)
-async def get_my_request(
-    request_id: UUID, guest: Guest, session: DbSession
+async def _guest_detail(
+    session: AsyncSession, request_id: UUID, guest_session_id: UUID
 ) -> GuestRequestDetail:
-    row = await service.get_for_guest(session, request_id, guest.guest_session_id)
+    row = await service.get_for_guest(session, request_id, guest_session_id)
     history = await service.status_history(session, request_id)
     return GuestRequestDetail(
         **_guest_out(row).model_dump(),
         history=[StatusChange(status=status_, at=at) for status_, at in history],
+        feedback=await service.feedback_of(session, request_id),
     )
+
+
+@guest_router.get("/{request_id}", response_model=GuestRequestDetail)
+async def get_my_request(
+    request_id: UUID, guest: Guest, session: DbSession
+) -> GuestRequestDetail:
+    return await _guest_detail(session, request_id, guest.guest_session_id)
+
+
+@guest_router.post("/{request_id}/feedback", response_model=GuestRequestDetail)
+async def rate_my_request(
+    request_id: UUID, payload: FeedbackIn, guest: Guest, session: DbSession
+) -> GuestRequestDetail:
+    """Оценка закрытой заявки одним нажатием. Переголосовать нельзя — 409."""
+    await service.set_feedback(
+        session,
+        request_id=request_id,
+        guest_session_id=guest.guest_session_id,
+        rating=payload.rating,
+    )
+    log.info(
+        "request.feedback", hotel_id=str(guest.hotel_id), request_id=str(request_id),
+        rating=payload.rating,
+    )
+    return await _guest_detail(session, request_id, guest.guest_session_id)
 
 
 @guest_router.post("/{request_id}/cancel", response_model=GuestRequestOut)

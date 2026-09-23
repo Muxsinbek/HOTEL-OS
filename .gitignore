@@ -9,3 +9,5 @@ node_modules/
 next-env.d.ts
 *.log
 *.tsbuildinfo
+test-results/
+playwright-report/

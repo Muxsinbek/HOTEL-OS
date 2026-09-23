@@ -45,6 +45,24 @@ class IdempotencyKeyReused(AppError):
     message = "Idempotency-Key was already used with different request data"
 
 
+class RequestStillOpen(AppError):
+    status_code = 409
+    code = "request_still_open"
+    message = "Feedback can be left after the request is closed"
+
+
+class FeedbackAlreadyGiven(AppError):
+    status_code = 409
+    code = "feedback_already_given"
+    message = "Feedback for this request was already recorded"
+
+
+# Оценка гостя живёт событием, а не колонкой: request_events append-only, и «палец вверх»
+# — такая же часть истории заявки, как смена статуса. Колонка потребовала бы миграцию
+# и UPDATE по таблице, которого у приложения нет.
+FEEDBACK_KEY = "feedback"
+
+
 @dataclass(frozen=True, slots=True)
 class CreatedRequest:
     request: Request
@@ -289,6 +307,54 @@ async def get_for_guest(
     if row is None:
         raise NotFound("Request not found")
     return row
+
+
+async def feedback_of(session: AsyncSession, request_id: UUID) -> str | None:
+    """Оценка гостя («up»/«down») или None, если её не оставляли."""
+    return (
+        await session.execute(
+            select(RequestEvent.data[FEEDBACK_KEY].astext)
+            .where(
+                RequestEvent.request_id == request_id,
+                RequestEvent.event_type == RequestEventType.COMMENT,
+                RequestEvent.data.has_key(FEEDBACK_KEY),
+            )
+            .order_by(RequestEvent.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def set_feedback(
+    session: AsyncSession, *, request_id: UUID, guest_session_id: UUID, rating: str
+) -> Request:
+    """«Спасибо» или «так себе» по закрытой заявке — одним нажатием и только один раз."""
+    request = (
+        await session.execute(
+            select(Request)
+            .where(Request.id == request_id, Request.guest_session_id == guest_session_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if request is None:
+        raise NotFound("Request not found")
+    if request.status not in CLOSED_STATUSES:
+        raise RequestStillOpen()
+    if await feedback_of(session, request_id) is not None:
+        # Переголосовать нельзя: событие уже ушло в историю и, дальше, в Telegram отелю.
+        raise FeedbackAlreadyGiven()
+
+    session.add(
+        RequestEvent(
+            hotel_id=request.hotel_id,
+            request_id=request.id,
+            event_type=RequestEventType.COMMENT,
+            actor_type=ActorType.GUEST,
+            data={FEEDBACK_KEY: rating},
+        )
+    )
+    await session.flush()
+    return request
 
 
 async def status_history(

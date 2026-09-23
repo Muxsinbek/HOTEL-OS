@@ -58,8 +58,12 @@ MUTATIONS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "guest detail: без фильтра по своей сессии", SERVICE,
-        ".where(Request.id == request_id, Request.guest_session_id == guest_session_id)",
-        ".where(Request.id == request_id)",
+        # Тот же where есть в set_feedback — берём вместе с join, чтобы попасть в выборку.
+        "            .join(ServiceType, ServiceType.id == Request.service_type_id)\n"
+        "            .where(Request.id == request_id, "
+        "Request.guest_session_id == guest_session_id)",
+        "            .join(ServiceType, ServiceType.id == Request.service_type_id)\n"
+        "            .where(Request.id == request_id)",
         (f"{FLOW}::test_guest_sees_only_own_requests",),
         (f"{FLOW}::test_guest_sees_only_own_requests",),
     ),
@@ -220,6 +224,13 @@ MUTATIONS: tuple[Mutation, ...] = (
         "SSE: поток открывается без снимка", GUEST_ROUTER,
         '        yield _sse("snapshot", {"requests": snapshot})',
         '        yield b": start\\n\\n"',
+        (f"{SSE}::test_stream_opens_with_a_snapshot",),
+        (f"{SSE}::test_stream_opens_with_a_snapshot",),
+    ),
+    Mutation(
+        "SSE: поток отдаётся без no-transform (gzip съедает события)", GUEST_ROUTER,
+        '            "Cache-Control": "no-store, no-transform",',
+        '            "Cache-Control": "no-store",',
         (f"{SSE}::test_stream_opens_with_a_snapshot",),
         (f"{SSE}::test_stream_opens_with_a_snapshot",),
     ),

@@ -1,5 +1,121 @@
 @import "tailwindcss";
 
+/* Палитра: кобальт — действия, бирюза — «всё хорошо», янтарный — внимание
+   (новое, просрочено). Больше акцентов нет: гость смотрит в экран 20 секунд. */
+@theme {
+  --color-cobalt-50: #eef3ff;
+  --color-cobalt-100: #dbe5ff;
+  --color-cobalt-200: #bccffe;
+  --color-cobalt-300: #8eaefc;
+  --color-cobalt-400: #5c85f8;
+  --color-cobalt-500: #3a63f1;
+  --color-cobalt-600: #2445e0;
+  --color-cobalt-700: #1c34bb;
+  --color-cobalt-800: #1c2f96;
+  --color-cobalt-900: #1c2d76;
+
+  --color-teal-50: #eafbf6;
+  --color-teal-100: #cdf4e9;
+  --color-teal-200: #9fe8d6;
+  --color-teal-300: #63d5be;
+  --color-teal-400: #2fbca1;
+  --color-teal-500: #14a187;
+  --color-teal-600: #0b816e;
+  --color-teal-700: #0b6759;
+  --color-teal-800: #0d5249;
+  --color-teal-900: #0d443e;
+
+  --color-amber-50: #fff8eb;
+  --color-amber-100: #ffeac6;
+  --color-amber-200: #ffd388;
+  --color-amber-300: #ffb84a;
+  --color-amber-400: #ff9f20;
+  --color-amber-500: #f97e07;
+  --color-amber-600: #dd5b02;
+  --color-amber-700: #b73e06;
+  --color-amber-800: #94300c;
+  --color-amber-900: #7a290d;
+
+  /* Палец, а не курсор: минимальная цель нажатия. */
+  --spacing-touch: 3.5rem;
+}
+
 :root {
   color-scheme: light dark;
+
+  --bg: #f4f7fd;
+  --surface: #ffffff;
+  --surface-2: #eaf0fb;
+  --text: #0e1526;
+  --muted: #59657f;
+  --border: #dbe3f3;
+  --accent: var(--color-cobalt-600);
+  --accent-soft: var(--color-cobalt-50);
+  --on-accent: #ffffff;
+  --ok: var(--color-teal-600);
+  --ok-soft: var(--color-teal-50);
+  --attention: var(--color-amber-600);
+  --attention-soft: var(--color-amber-50);
+  --danger: #b42318;
+  --danger-soft: #fef3f2;
+  --ring: var(--color-cobalt-500);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #070c17;
+    --surface: #111a2c;
+    --surface-2: #18243c;
+    --text: #e9eefb;
+    --muted: #9aa7c2;
+    --border: #243350;
+    --accent: var(--color-cobalt-400);
+    --accent-soft: #16233f;
+    --on-accent: #06102a;
+    --ok: var(--color-teal-300);
+    --ok-soft: #0c2b28;
+    --attention: var(--color-amber-300);
+    --attention-soft: #33220c;
+    --danger: #ff9a8f;
+    --danger-soft: #34140f;
+    --ring: var(--color-cobalt-300);
+  }
+}
+
+/* Семантические токены доступны как обычные утилиты: bg-surface, text-muted и т.д. */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-attention: var(--attention);
+  --color-attention-soft: var(--attention-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+}
+
+/* Фокус виден всегда и не зависит от темы: гость может прийти с клавиатурой
+   (внешняя клавиатура планшета, переключатель доступности). */
+:where(a, button, input, textarea, select, [tabindex]):focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 0.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

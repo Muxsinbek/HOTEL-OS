@@ -20,7 +20,12 @@ class NoStoreMiddleware:
 
         async def send_with_header(message: Message) -> None:
             if message["type"] == "http.response.start":
-                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+                headers = MutableHeaders(scope=message)
+                # Ручка могла задать более строгое значение — например, SSE добавляет
+                # no-transform, чтобы прокси (и Next в нашем случае) не сжимал поток:
+                # сжатие копит кадры в буфере, и события приезжают пачкой или никогда.
+                if "cache-control" not in headers:
+                    headers["Cache-Control"] = "no-store"
             await send(message)
 
         await self.app(scope, receive, send_with_header)

@@ -292,7 +292,9 @@ async def guest_events(request: Request, guest: Guest, session: DbSession) -> St
         stream(),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-store",
+            # no-transform обязателен: gzip по пути (nginx, Next-прокси перед фронтом)
+            # копит кадры в буфере сжатия, и гость узнаёт статус пачкой или никогда.
+            "Cache-Control": "no-store, no-transform",
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",     # nginx не должен копить SSE в буфере
         },

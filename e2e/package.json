@@ -1,0 +1,11 @@
+{
+  "name": "hotelos-e2e",
+  "private": true,
+  "description": "Playwright-проверки гостевого приложения (запуск — make e2e)",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.49.1"
+  }
+}
