@@ -481,6 +481,24 @@ async def live_server() -> AsyncIterator[str]:
 
 
 @asynccontextmanager
+async def live_staff_client(
+    base_url: str, account: "StaffAccount"
+) -> AsyncIterator[httpx.AsyncClient]:
+    """Сотрудник на настоящем сервере: нужен там, где ответ читается по кускам (SSE)."""
+    async with httpx.AsyncClient(base_url=base_url, timeout=10.0) as client:
+        response = await client.post(
+            "/api/v1/auth/login",
+            json={
+                "hotel_slug": account.slug,
+                "email": account.email,
+                "password": account.password,
+            },
+        )
+        assert response.status_code == 200, response.text
+        yield client
+
+
+@asynccontextmanager
 async def live_guest_client(base_url: str, token: str) -> AsyncIterator[httpx.AsyncClient]:
     """Гость на настоящем сервере: те же cookies, но ответы можно читать по кускам."""
     async with httpx.AsyncClient(base_url=base_url, timeout=10.0) as client:

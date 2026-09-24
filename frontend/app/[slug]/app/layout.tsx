@@ -20,10 +20,10 @@ export default async function StaffLayout({
   const base = `/${slug}/app`;
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-5xl flex-col gap-6 px-6 py-8">
-      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-200 pb-4">
+    <div className="mx-auto flex min-h-screen w-full max-w-7xl flex-col gap-6 bg-bg px-4 py-6 text-text sm:px-6">
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-widest text-neutral-500">
+          <p className="text-xs font-medium uppercase tracking-widest text-muted">
             {me.hotel.name}
           </p>
           <p className="font-medium">{me.staff.full_name}</p>
@@ -31,6 +31,12 @@ export default async function StaffLayout({
         <nav className="flex flex-wrap gap-4 text-sm">
           <Link href={base} className="underline-offset-4 hover:underline">
             Главная
+          </Link>
+          <Link href={`${base}/requests`} className="underline-offset-4 hover:underline">
+            Заявки
+          </Link>
+          <Link href={`${base}/telegram`} className="underline-offset-4 hover:underline">
+            Telegram
           </Link>
           <Link href={`/${slug}/password`} className="underline-offset-4 hover:underline">
             Сменить пароль

@@ -10,7 +10,7 @@ from app.core.ids import uuid7
 from app.core.tenancy import TenantContext
 from app.db.session import SharedDatabaseRouter, tenant_session
 from app.modules.requests import service
-from app.modules.requests.models import Request
+from app.modules.requests.models import ActorType, Request
 from app.modules.requests.models import RequestStatus as S
 from app.modules.requests.payload import InvalidPayload, validate_payload
 from app.modules.requests.state import (
@@ -341,10 +341,12 @@ async def test_guest_transition_is_scoped_to_its_own_session(
         with pytest.raises(NotFound):
             await service.transition(
                 session, request_id=request_id, target=S.CANCELLED,
+                actor_type=ActorType.GUEST,
                 guest_session_id=uuid7(),          # сессия другого гостя
             )
         updated, changed = await service.transition(
             session, request_id=request_id, target=S.CANCELLED,
+            actor_type=ActorType.GUEST,
             guest_session_id=(await session.get(Request, request_id)).guest_session_id,
         )
         assert changed and updated.status is S.CANCELLED

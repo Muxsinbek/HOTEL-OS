@@ -35,6 +35,13 @@ class AuditAction(StrEnum):
     QR_PLATES_REDOWNLOADED = "qr_plates.redownloaded"
     # услуги
     HOTEL_SERVICE_UPDATED = "hotel_service.updated"
+    # Telegram
+    TELEGRAM_CODE_ISSUED = "telegram.code_issued"
+    TELEGRAM_CHAT_LINKED = "telegram.chat_linked"
+    TELEGRAM_CHAT_UNLINKED = "telegram.chat_unlinked"
+    TELEGRAM_STAFF_LINKED = "telegram.staff_linked"
+    # Кнопку нажал аккаунт без привязки к сотруднику: действие выполнено от имени отеля.
+    TELEGRAM_ACTION_UNLINKED = "telegram.action_unlinked"
 
 
 def record(

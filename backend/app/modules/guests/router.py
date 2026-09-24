@@ -6,7 +6,6 @@ QR ведёт на {GUEST_APP_URL}/g/{token}; страница обменива�
 """
 
 import asyncio
-import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
@@ -20,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.core.rate_limit import RateLimit, by_client_ip
 from app.core.security import generate_session_id, hash_opaque_token, keyed_hash, sha256_hex
+from app.core.sse import HEARTBEAT_SECONDS, MAX_STREAM_SECONDS, PING, frame, stream_response
 from app.core.tenancy import TenantContext
 from app.db.resolvers import resolve_guest_session, resolve_room_token
 from app.db.session import SessionFactory, get_session, tenant_session
@@ -32,12 +32,6 @@ from app.modules.requests import service as requests_service
 from app.modules.rooms.models import Room
 
 Locale = Annotated[str, Field(pattern="^(en|ru|uz)$")]
-
-# Тишина в шине дольше — отправляем комментарий: иначе прокси и мобильный NAT режут
-# «зависшее» соединение, а телефон в кармане этого не замечает.
-HEARTBEAT_SECONDS = 20.0
-# Поток не вечный: после этого клиент переподключается и получает свежий снимок.
-MAX_STREAM_SECONDS = 30 * 60
 
 public_router = APIRouter(prefix="/guest", tags=["guest"])
 router = APIRouter(prefix="/guest", tags=["guest"])
@@ -251,11 +245,7 @@ async def _session_alive(hotel_id: Any, guest_session_id: Any) -> bool:
         )
 
 
-def _sse(event: str, data: dict[str, Any]) -> bytes:
-    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
-
-
-@router.get("/events")
+@router.get("/events", openapi_extra={"x-streaming": True})
 async def guest_events(request: Request, guest: Guest, session: DbSession) -> StreamingResponse:
     """SSE: статусы своих заявок. Один поток на телефон, экраны фильтруют на клиенте.
 
@@ -270,32 +260,22 @@ async def guest_events(request: Request, guest: Guest, session: DbSession) -> St
     hotel_id, guest_session_id = guest.hotel_id, guest.guest_session_id
 
     async def stream() -> AsyncIterator[bytes]:
-        yield _sse("snapshot", {"requests": snapshot})
+        yield frame("snapshot", {"requests": snapshot})
         deadline = asyncio.get_running_loop().time() + MAX_STREAM_SECONDS
         events = request_events.subscribe(hotel_id, idle_timeout=HEARTBEAT_SECONDS)
         try:
             async for payload in events:
                 if asyncio.get_running_loop().time() >= deadline:
-                    yield _sse("closed", {"reason": "max_age"})
+                    yield frame("closed", {"reason": "max_age"})
                     return
                 if payload is None:                      # тишина
                     if not await _session_alive(hotel_id, guest_session_id):
-                        yield _sse("closed", {"reason": "session_ended"})
+                        yield frame("closed", {"reason": "session_ended"})
                         return
-                    yield b": ping\n\n"
+                    yield PING
                 elif payload.get("guest_session_id") == str(guest_session_id):
-                    yield _sse(payload["event"], payload)
+                    yield frame(payload["event"], payload)
         finally:
             await events.aclose()
 
-    return StreamingResponse(
-        stream(),
-        media_type="text/event-stream",
-        headers={
-            # no-transform обязателен: gzip по пути (nginx, Next-прокси перед фронтом)
-            # копит кадры в буфере сжатия, и гость узнаёт статус пачкой или никогда.
-            "Cache-Control": "no-store, no-transform",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",     # nginx не должен копить SSE в буфере
-        },
-    )
+    return stream_response(stream())

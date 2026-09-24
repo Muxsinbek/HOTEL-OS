@@ -254,7 +254,15 @@ async def test_staff_of_hotel_a_never_sees_hotel_b(
         str(tenants.b.hotel_id), str(staff_b.id), str(tenants.b.staff_id),
         *map(str, tenants.b.room_ids), staff_b.email, "bravo",
     }
-    get_routes = [r.path for r in _guarded_routes() if "GET" in r.methods and "{" not in r.path]
+    # SSE-ручки этим обходом не проверить: поток не кончается, httpx ждёт его до конца.
+    # Их изоляция проверяется отдельно — tests/test_staff_events.py.
+    streaming = {r.path for r in _guarded_routes() if (r.openapi_extra or {}).get("x-streaming")}
+    assert streaming == {"/api/v1/staff/events"}, streaming
+    get_routes = [
+        r.path
+        for r in _guarded_routes()
+        if "GET" in r.methods and "{" not in r.path and r.path not in streaming
+    ]
 
     async with api_client() as client:
         await login_as(client, admin_a)

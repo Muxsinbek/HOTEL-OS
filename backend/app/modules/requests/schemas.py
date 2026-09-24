@@ -59,15 +59,25 @@ class StaffRequestOut(BaseModel):
     id: UUID
     number: int
     room_number: str
+    room_id: UUID
     service_code: str
     service_title: dict[str, Any]
     status: RequestStatus
     payload: dict[str, Any]
+    # Перевод текстовых полей payload на язык отеля: {"to": "ru", "fields": {...}}.
+    translation: dict[str, Any] | None
     locale: str
     assigned_staff_id: UUID | None
+    assigned_staff_name: str | None
+    feedback: Rating | None
     created_at: datetime
     updated_at: datetime
     closed_at: datetime | None
+
+
+class HistoryPage(BaseModel):
+    items: list["StaffRequestOut"]
+    next_cursor: str | None = None      # null — дальше ничего нет
 
 
 class StaffEventOut(BaseModel):
@@ -83,3 +93,15 @@ class StaffEventOut(BaseModel):
 
 class StaffRequestDetail(StaffRequestOut):
     events: list[StaffEventOut]
+
+
+class StaffServiceOut(BaseModel):
+    """Услуга со схемой формы: дашборд рисует по ней payload заявки словами."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    code: str
+    title: dict[str, Any]
+    description: dict[str, Any]
+    icon: str | None
+    form_schema: dict[str, Any]

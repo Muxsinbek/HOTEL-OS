@@ -5,8 +5,9 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Row, and_, select, update
+from sqlalchemy import Row, and_, func, literal, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.core.errors import AppError, NotFound
 from app.modules.catalog.models import HotelService, ServiceType
@@ -184,14 +185,21 @@ async def transition(
     *,
     request_id: UUID,
     target: RequestStatus,
+    actor_type: ActorType,
     by_staff_id: UUID | None = None,
     guest_session_id: UUID | None = None,
     comment: str | None = None,
+    data: dict[str, Any] | None = None,
 ) -> tuple[Request, bool]:
     """Смена статуса. Возвращает (заявка, изменилась ли).
 
     Строка заявки берётся FOR UPDATE: два сотрудника, нажавшие «Принять»
     одновременно, не создадут два события. Повтор того же статуса — no-op.
+
+    actor_type обязателен и не выводится из by_staff_id: кнопку в Telegram могли нажать
+    без привязанного аккаунта (ночью это единственный способ закрыть заявку), и такое
+    действие всё равно идёт по таблице переходов персонала, а не гостя. Умолчания здесь
+    не будет: молчаливо ошибиться каналом — значит соврать в истории заявки.
     """
     query = select(Request).where(Request.id == request_id).with_for_update()
     if guest_session_id is not None:      # гость видит только свои заявки
@@ -200,7 +208,7 @@ async def transition(
     if request is None:
         raise NotFound("Request not found")
 
-    table = STAFF_TRANSITIONS if by_staff_id is not None else GUEST_TRANSITIONS
+    table = GUEST_TRANSITIONS if actor_type is ActorType.GUEST else STAFF_TRANSITIONS
     if not check_transition(table, request.status, target):
         return request, False
 
@@ -217,9 +225,9 @@ async def transition(
             event_type=RequestEventType.STATUS_CHANGED,
             from_status=previous,
             to_status=target,
-            actor_type=ActorType.STAFF if by_staff_id is not None else ActorType.GUEST,
+            actor_type=actor_type,
             actor_staff_id=by_staff_id,
-            data={"comment": comment} if comment else {},
+            data={**(data or {}), **({"comment": comment} if comment else {})},
         )
     )
     await session.flush()
@@ -227,17 +235,62 @@ async def transition(
 
 
 def _staff_columns():
+    """Строка ленты: заявка, номер комнаты, услуга, имя исполнителя и оценка гостя.
+
+    Исполнитель и оценка приезжают одним запросом: дашборд показывает их на каждой
+    карточке, и отдельный поход в БД на карточку превратил бы ленту в N+1.
+    """
+    assignee = aliased(StaffUser)
+    feedback = (
+        select(RequestEvent.data[FEEDBACK_KEY].astext)
+        .where(
+            RequestEvent.request_id == Request.id,
+            RequestEvent.event_type == RequestEventType.COMMENT,
+            RequestEvent.data.has_key(FEEDBACK_KEY),
+        )
+        .order_by(RequestEvent.created_at.desc())
+        .limit(1)
+        .correlate(Request)
+        .scalar_subquery()
+    )
     return (
-        select(Request, Room.number, ServiceType.code, ServiceType.title)
+        select(
+            Request, Room.number, ServiceType.code, ServiceType.title,
+            assignee.full_name, feedback,
+        )
         .join(Room, and_(Room.hotel_id == Request.hotel_id, Room.id == Request.room_id))
         .join(ServiceType, ServiceType.id == Request.service_type_id)
+        .outerjoin(
+            assignee,
+            and_(
+                assignee.hotel_id == Request.hotel_id,
+                assignee.id == Request.assigned_staff_id,
+            ),
+        )
     )
 
 
+StaffRow = Row[tuple[Request, str, str, dict, str | None, str | None]]
+
+
+def _filtered(query, *, room: str | None, service: str | None):
+    """Фильтры ленты: номер комнаты и код услуги. Оба — по точному совпадению."""
+    if room is not None:
+        query = query.where(Room.number == room)
+    if service is not None:
+        query = query.where(ServiceType.code == service)
+    return query
+
+
 async def list_for_staff(
-    session: AsyncSession, *, scope: str, limit: int
-) -> list[Row[tuple[Request, str, str, dict]]]:
-    query = _staff_columns()
+    session: AsyncSession,
+    *,
+    scope: str,
+    limit: int,
+    room: str | None = None,
+    service: str | None = None,
+) -> list[StaffRow]:
+    query = _filtered(_staff_columns(), room=room, service=service)
     if scope == "open":
         # Дашборд ресепшена: незакрытые, самые давние сверху.
         query = query.where(Request.status.in_(OPEN_STATUSES)).order_by(Request.created_at)
@@ -248,9 +301,46 @@ async def list_for_staff(
     return list((await session.execute(query.limit(limit))).all())
 
 
+async def closed_today(
+    session: AsyncSession, *, room: str | None = None, service: str | None = None
+) -> list[StaffRow]:
+    """Колонка «Закрыто сегодня» — по времени отеля, а не по UTC-суткам."""
+    query = _filtered(_staff_columns(), room=room, service=service).where(
+        Request.status.in_(tuple(CLOSED_STATUSES)),
+        Request.closed_at
+        >= func.date_trunc("day", func.timezone(Hotel.timezone, func.now())),
+    )
+    query = query.join(Hotel, Hotel.id == Request.hotel_id).order_by(Request.closed_at.desc())
+    return list((await session.execute(query.limit(200))).all())
+
+
+async def history_page(
+    session: AsyncSession,
+    *,
+    limit: int,
+    cursor: tuple[datetime, UUID] | None = None,
+    room: str | None = None,
+    service: str | None = None,
+) -> list[StaffRow]:
+    """Страница истории: курсор по (created_at, id).
+
+    Смещение (OFFSET) здесь не годится: пока сотрудник листает, приходят новые заявки
+    и страницы разъезжаются. Пара (created_at, id) устойчива и однозначна.
+    """
+    query = _filtered(_staff_columns(), room=room, service=service)
+    if cursor is not None:
+        created_at, request_id = cursor
+        query = query.where(
+            tuple_(Request.created_at, Request.id)
+            < tuple_(literal(created_at), literal(request_id))
+        )
+    query = query.order_by(Request.created_at.desc(), Request.id.desc())
+    return list((await session.execute(query.limit(limit))).all())
+
+
 async def get_for_staff(
     session: AsyncSession, request_id: UUID
-) -> Row[tuple[Request, str, str, dict]]:
+) -> StaffRow:
     row = (await session.execute(_staff_columns().where(Request.id == request_id))).one_or_none()
     if row is None:
         raise NotFound("Request not found")

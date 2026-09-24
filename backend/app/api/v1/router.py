@@ -8,10 +8,13 @@ from app.modules.guests.dependencies import GUEST_GUARD
 from app.modules.guests.router import public_router as guest_public_router
 from app.modules.guests.router import router as guest_session_router
 from app.modules.requests.router import guest_router as guest_requests_router
+from app.modules.requests.router import staff_events_router
 from app.modules.requests.router import staff_router as staff_requests_router
 from app.modules.rooms.router import admin_router as rooms_admin_router
 from app.modules.rooms.router import router as rooms_router
 from app.modules.staff.router import router as staff_admin_router
+from app.modules.telegram.router import router as telegram_admin_router
+from app.modules.telegram.router import staff_router as telegram_staff_router
 
 api_router = APIRouter()
 api_router.include_router(health.router)
@@ -32,6 +35,8 @@ staff_router = APIRouter(
 )
 staff_router.include_router(rooms_router)
 staff_router.include_router(staff_requests_router)
+staff_router.include_router(staff_events_router)
+staff_router.include_router(telegram_staff_router)
 
 # /api/v1/admin/** — только hotel_admin.
 admin_router = APIRouter(
@@ -41,6 +46,7 @@ admin_router = APIRouter(
 admin_router.include_router(staff_admin_router)
 admin_router.include_router(rooms_admin_router)
 admin_router.include_router(services_admin_router)
+admin_router.include_router(telegram_admin_router)
 
 api_router.include_router(guest_router)
 api_router.include_router(staff_router)

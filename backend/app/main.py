@@ -12,6 +12,7 @@ from app.core.middleware import NoStoreMiddleware
 from app.core.security import warm_up_password_hasher
 from app.db.redis import redis
 from app.db.session import engine
+from app.modules.telegram.webhook import router as telegram_webhook_router
 
 configure_logging(json_logs=settings.environment != "local")
 
@@ -49,6 +50,8 @@ app.add_middleware(
 Instrumentator().instrument(app).expose(app, endpoint="/metrics", include_in_schema=False)
 
 app.include_router(api_router, prefix="/api/v1")
+# Вебхук живёт вне /api/v1: его адрес задаётся в Telegram и содержит секрет.
+app.include_router(telegram_webhook_router)
 
 
 @app.get("/", include_in_schema=False)

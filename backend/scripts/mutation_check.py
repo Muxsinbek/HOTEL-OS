@@ -29,12 +29,21 @@ REQ_ROUTER = "app/modules/requests/router.py"
 GUEST_DEPS = "app/modules/guests/dependencies.py"
 GUEST_ROUTER = "app/modules/guests/router.py"
 PRINT_JOBS = "app/modules/rooms/print_jobs.py"
+CORE_SSE = "app/core/sse.py"
+BUS = "app/modules/requests/events.py"
+TG_WEBHOOK = "app/modules/telegram/webhook.py"
+TG_HANDLERS = "app/modules/telegram/handlers.py"
+TG_JOBS = "app/modules/telegram/jobs.py"
+TG_SERVICE = "app/modules/telegram/service.py"
+TG_ESCALATION = "app/modules/telegram/escalation.py"
 ROOMS_ROUTER = "app/modules/rooms/router.py"
 
 FLOW = "tests/test_guest_flow.py"
 REQ = "tests/test_requests.py"
 ROOMS = "tests/test_admin_rooms.py"
 SSE = "tests/test_guest_events.py"
+STAFF_SSE = "tests/test_staff_events.py"
+TG = "tests/test_telegram.py"
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,7 +136,7 @@ MUTATIONS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "state machine: гостю доступны переходы персонала", SERVICE,
-        "    table = STAFF_TRANSITIONS if by_staff_id is not None else GUEST_TRANSITIONS",
+        "    table = GUEST_TRANSITIONS if actor_type is ActorType.GUEST else STAFF_TRANSITIONS",
         "    table = STAFF_TRANSITIONS",
         (f"{FLOW}::test_guest_cancel_rules",),
         (f"{FLOW}::test_guest_cancel_rules",),
@@ -222,17 +231,19 @@ MUTATIONS: tuple[Mutation, ...] = (
     ),
     Mutation(
         "SSE: поток открывается без снимка", GUEST_ROUTER,
-        '        yield _sse("snapshot", {"requests": snapshot})',
-        '        yield b": start\\n\\n"',
+        '        yield frame("snapshot", {"requests": snapshot})',
+        "        yield PING",
         (f"{SSE}::test_stream_opens_with_a_snapshot",),
         (f"{SSE}::test_stream_opens_with_a_snapshot",),
     ),
     Mutation(
-        "SSE: поток отдаётся без no-transform (gzip съедает события)", GUEST_ROUTER,
+        "SSE: поток отдаётся без no-transform (gzip съедает события)", CORE_SSE,
         '            "Cache-Control": "no-store, no-transform",',
         '            "Cache-Control": "no-store",',
-        (f"{SSE}::test_stream_opens_with_a_snapshot",),
-        (f"{SSE}::test_stream_opens_with_a_snapshot",),
+        (f"{SSE}::test_stream_opens_with_a_snapshot",
+         f"{STAFF_SSE}::test_snapshot_holds_open_requests_of_own_hotel"),
+        (f"{SSE}::test_stream_opens_with_a_snapshot",
+         f"{STAFF_SSE}::test_snapshot_holds_open_requests_of_own_hotel"),
     ),
     Mutation(
         "SSE: статусы не публикуются", REQ_ROUTER,
@@ -240,6 +251,86 @@ MUTATIONS: tuple[Mutation, ...] = (
         "        pass",
         (f"{SSE}::test_status_change_reaches_the_guest",),
         (f"{SSE}::test_status_change_reaches_the_guest",),
+    ),
+    Mutation(
+        "шина: один канал на все отели вместо канала на отель", BUS,
+        'CHANNEL = "events:hotel:{hotel_id}"',
+        'CHANNEL = "events:hotel"',
+        (f"{STAFF_SSE}::test_stream_never_carries_another_hotel",),
+        (f"{STAFF_SSE}::test_stream_never_carries_another_hotel",),
+    ),
+    Mutation(
+        "вебхук: секрет не проверяется", TG_WEBHOOK,
+        "    if not _valid(secret) or not _valid(x_telegram_bot_api_secret_token):",
+        "    if False:",
+        (f"{TG}::test_webhook_without_the_right_secret_changes_nothing",),
+        (f"{TG}::test_webhook_without_the_right_secret_changes_nothing",),
+    ),
+    Mutation(
+        "вебхук: проверяется только путь, но не заголовок", TG_WEBHOOK,
+        "    if not _valid(secret) or not _valid(x_telegram_bot_api_secret_token):",
+        "    if not _valid(secret):",
+        (f"{TG}::test_webhook_without_the_right_secret_changes_nothing",),
+        (f"{TG}::test_webhook_without_the_right_secret_changes_nothing",),
+    ),
+    Mutation(
+        "вебхук: повторный update_id обрабатывается снова", TG_WEBHOOK,
+        "    if isinstance(update_id, int) and not await link.remember_update(update_id):",
+        "    if False:",
+        (f"{TG}::test_repeated_update_id_does_not_transition_twice",),
+        (f"{TG}::test_repeated_update_id_does_not_transition_twice",),
+    ),
+    Mutation(
+        "Telegram: кнопка идёт по таблице переходов гостя", TG_HANDLERS,
+        "                target=target,\n                actor_type=ActorType.TELEGRAM,",
+        "                target=target,\n                actor_type=ActorType.GUEST,",
+        (f"{TG}::test_unlinked_account_still_closes_the_request",),
+        (f"{TG}::test_unlinked_account_still_closes_the_request",),
+    ),
+    Mutation(
+        "Telegram: нажатие без привязки не пишется в аудит", TG_HANDLERS,
+        "        if staff is None:", "        if False:",
+        (f"{TG}::test_unlinked_account_still_closes_the_request",),
+        (f"{TG}::test_unlinked_account_still_closes_the_request",),
+    ),
+    Mutation(
+        "эскалация: срабатывает повторно (нет проверки прошлой)", TG_ESCALATION,
+        "    if already is not None:\n        return False",
+        "    if False:\n        return False",
+        (f"{TG}::test_escalation_fires_once_and_survives_restart",
+         f"{TG}::test_claim_is_the_second_line_of_defence"),
+        (f"{TG}::test_claim_is_the_second_line_of_defence",),
+    ),
+    Mutation(
+        "эскалация: будит по заявкам, которые уже взяли", TG_ESCALATION,
+        "    if request is None or request.status is not RequestStatus.NEW:",
+        "    if request is None:",
+        (f"{TG}::test_escalation_skips_requests_already_taken",
+         f"{TG}::test_claim_is_the_second_line_of_defence"),
+        (f"{TG}::test_claim_is_the_second_line_of_defence",),
+    ),
+    Mutation(
+        "очередь: провалившееся задание теряется вместо повтора", TG_JOBS,
+        "        await outbox.defer(job, retry_after=retry_after)",
+        "        pass",
+        (f"{TG}::test_failed_send_is_retried_then_buried",
+         f"{TG}::test_translation_failure_does_not_block_the_message"),
+        (f"{TG}::test_failed_send_is_retried_then_buried",
+         f"{TG}::test_translation_failure_does_not_block_the_message"),
+    ),
+    Mutation(
+        "перевод: не сохраняется и не попадает в сообщение", TG_JOBS,
+        "    translation = await translate_payload(",
+        "    return None or await translate_payload(",
+        (f"{TG}::test_guest_comment_goes_with_a_translation",),
+        (f"{TG}::test_guest_comment_goes_with_a_translation",),
+    ),
+    Mutation(
+        "группа: заявки уходят в самую старую привязку, а не в текущую", TG_SERVICE,
+        "            .order_by(TelegramChat.created_at.desc())",
+        "            .order_by(TelegramChat.created_at.asc())",
+        (f"{TG}::test_new_request_is_sent_to_the_group",),
+        (f"{TG}::test_new_request_is_sent_to_the_group",),
     ),
 )
 

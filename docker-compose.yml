@@ -62,6 +62,24 @@ services:
       start_period: 15s
     restart: unless-stopped
 
+  worker:
+    build:
+      context: ./backend
+      target: dev
+    command: ["python", "-m", "app.cli.worker"]
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - ./backend:/app          # hot-reload не нужен, но код общий с api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   web:
     build:
       context: ./frontend

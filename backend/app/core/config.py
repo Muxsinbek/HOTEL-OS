@@ -86,6 +86,35 @@ class Settings(BaseSettings):
     # выводится из SECRET_KEY: в Redis его всё равно нет, но ротировать отдельно нельзя.
     print_token_key: SecretStr = SecretStr("")
 
+    # ── Telegram ────────────────────────────────────────────────
+    # Пусто — бот выключен: заявки живут в дашборде, отправка не ставится в очередь.
+    telegram_bot_token: SecretStr = SecretStr("")
+    # Секрет в пути вебхука и в заголовке X-Telegram-Bot-Api-Secret-Token.
+    telegram_webhook_secret: SecretStr = SecretStr("")
+    telegram_api_url: str = "https://api.telegram.org"
+    # Локальная разработка без публичного URL: воркер сам забирает апдейты (getUpdates).
+    # В проде — только вебхук: polling и вебхук одновременно Telegram не разрешает.
+    telegram_use_polling: bool = False
+    telegram_link_code_ttl_seconds: int = 15 * 60
+    telegram_send_timeout_seconds: float = 10.0
+    telegram_max_attempts: int = 6          # 1 + 5 повторов с backoff
+    telegram_retry_base_seconds: float = 2.0
+
+    # ── Эскалация ───────────────────────────────────────────────
+    escalation_reminder_minutes: int = 10   # new без ответа → повтор в группу
+    escalation_admin_minutes: int = 30      # new без ответа → личное сообщение админу
+    escalation_poll_seconds: float = 30.0
+
+    # ── Перевод комментариев гостя ──────────────────────────────
+    translator_provider: str = "none"       # none | libretranslate
+    translator_url: str = ""
+    translator_api_key: SecretStr = SecretStr("")
+    translator_timeout_seconds: float = 2.0
+
+    @property
+    def telegram_enabled(self) -> bool:
+        return bool(self.telegram_bot_token.get_secret_value())
+
     @property
     def cookie_secure(self) -> bool:
         return self.environment != "local"

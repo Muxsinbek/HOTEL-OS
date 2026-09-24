@@ -77,6 +77,10 @@ class Request(UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, Base):
     # Idempotency-Key гостевого запроса на создание: повтор (сеть моргнула, двойной тап)
     # возвращает уже созданную заявку. Уникален в пределах гостевой сессии.
     idempotency_key: Mapped[str | None] = mapped_column(String(64))
+    # Перевод текстовых полей payload на язык отеля: {"to": "ru", "fields": {...}}.
+    # Заполняет воркер (переводчик за интерфейсом, таймаут 2 с); пусто — перевода нет,
+    # и это нормально: заявка показывается и отправляется как есть.
+    translation: Mapped[dict[str, Any] | None]
 
     __table_args__ = (
         # Составные FK: ссылка на номер/сессию/сотрудника ДРУГОГО отеля невозможна
